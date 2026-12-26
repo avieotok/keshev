@@ -1,0 +1,20 @@
+name: win-install-test
+on: { workflow_dispatch: {}, push: { paths: ['.github/workflows/win-install-test.yml'] } }
+permissions: { contents: read }
+jobs:
+  t:
+    strategy: { matrix: { os: [windows-latest, windows-2022] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    env: { KESHEV_TEST: "1" }
+    steps:
+      - shell: powershell
+        run: |
+          $PSVersionTable.PSVersion.ToString()
+          foreach ($i in 1,2) {
+            $old = (Get-Process Keshev -ErrorAction SilentlyContinue).Id
+            irm https://raw.githubusercontent.com/avieotok/keshev/main/docs/install.ps1 | iex
+            $p = Get-Process Keshev; "INSTALLED $((Get-Item $env:LOCALAPPDATA\Keshev\Keshev.exe).VersionInfo.FileVersion) old=$old now=$($p.Id) window=$($p.MainWindowHandle -ne 0) link=$(Test-Path ([Environment]::GetFolderPath('Desktop') + '\Keshev.lnk'))"
+          }
+          $s = irm https://raw.githubusercontent.com/avieotok/keshev/main/docs/install.ps1; "HEBREW $($s.Contains([string][char]0x05E7 + [char]0x05E9 + [char]0x05D1))"
+          if (-not $p -or $p.Id -eq $old) { exit 1 }
