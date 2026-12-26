@@ -1,0 +1,85 @@
+name: build
+on: { push: { branches: [main] }, workflow_dispatch: {} }
+permissions: { contents: write }
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: mac/build.sh
+      - name: test
+        timeout-minutes: 20
+        run: |
+          mkdir -p out; say -v '?' | grep he_IL || true
+          say -v Carmit -o t.aiff "שלום אבידן. אני צריך עשרים ארגזים עד יום שלישי. תבדוק בבקשה אם יש במלאי, ותחזור אליי."
+          afconvert -f WAVE -d LEI16@16000 -c 1 t.aiff t0.wav; python3 - <<'P'
+          import wave
+          w=wave.open('t0.wav'); d=w.readframes(w.getnframes()); o=wave.open('out/he.wav','wb'); o.setparams((1,2,16000,0,'NONE','')); o.writeframes(d); o.close()
+          P
+          python3 tests/smtp.py > out/mail.txt & 
+          swiftc -parse-as-library mac/Core.swift tests/Test.swift -o t; KESHEV_ENGINE=$PWD/mac/build/Keshev.app/Contents/Resources/engine ./t out/he.wav 2>&1 | tee out/mac.txt; test ${PIPESTATUS[0]} = 0
+          sleep 1; cat out/mail.txt
+      - name: screen
+        if: always()
+        timeout-minutes: 4
+        continue-on-error: true
+        run: |
+          export KESHEV_TEST=1; ls ~/Library/Application\ Support/Keshev/recordings
+          (mac/build/Keshev.app/Contents/MacOS/Keshev > out/app.txt 2>&1 &) ; sleep 6; screencapture -x out/mac1.png
+          osascript -e 'tell application "System Events" to key code 15 using {control down, shift down}' ; sleep 6; screencapture -x out/mac2.png
+          osascript -e 'tell application "System Events" to key code 109 using {shift down}' ; sleep 6; screencapture -x out/mac3.png
+          ls -la ~/Library/Application\ Support/Keshev/recordings | tee -a out/app.txt; pgrep -l Keshev | tee -a out/app.txt
+      - run: cd mac/build && ditto -c -k --keepParent Keshev.app ../../out/Keshev-Mac.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: mac, path: out }
+  windows:
+    needs: mac
+    if: always()
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: mac, path: m }
+      - name: build
+        shell: pwsh
+        run: |
+          mkdir out | Out-Null
+          $csc = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -find '**\Roslyn\csc.exe' | Select-Object -First 1
+          $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
+          $r = 'System.dll','System.Core.dll','System.Windows.Forms.dll','System.Drawing.dll','System.Security.dll','System.IO.Compression.dll' | % { "/r:$fw\$_" }
+          & $csc /nologo /noconfig /nostdlib /r:$fw\mscorlib.dll $r /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32icon:windows\keshev.ico /resource:windows\engine.zip,engine.zip /out:out\Keshev.exe windows\Core.cs windows\App.cs; if ($LASTEXITCODE) { exit 1 }
+          & $csc /nologo /noconfig /nostdlib /r:$fw\mscorlib.dll $r /platform:x64 /codepage:65001 /resource:windows\engine.zip,engine.zip /out:t.exe windows\Core.cs tests\Test.cs; if ($LASTEXITCODE) { exit 1 }
+      - name: test
+        shell: pwsh
+        timeout-minutes: 25
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          .\t.exe m\he.wav *>&1 | Tee-Object out\win.txt; if ($LASTEXITCODE) { exit 1 }
+      - name: screen
+        if: always()
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 4
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          function Shot($n){ $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save("$pwd\out\$n.png") }
+          Start-Process out\Keshev.exe; Start-Sleep 8; Shot win1
+          [Windows.Forms.SendKeys]::SendWait('+{F10}'); Start-Sleep 4; Shot win2
+          Get-Process Keshev | Out-String | Tee-Object out\winapp.txt; Stop-Process -Name Keshev -Force
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: win, path: out }
+  results:
+    needs: [mac, windows]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: r }
+      - run: |
+          rm -f r/*/he.wav r/*/Keshev-Mac.zip.tmp; git config user.name ci; git config user.email ci@users.noreply.github.com
+          git checkout -q --orphan ci-results; git rm -rfq --cached .; git add -f r; git commit -qm results; git push -fq origin ci-results
