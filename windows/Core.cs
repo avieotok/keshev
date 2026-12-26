@@ -168,12 +168,14 @@ namespace Keshev
         public volatile int Peak;          // העוצמה הגבוהה ביותר עד כה
         public volatile int Level;         // עוצמה רגעית
         public Action<Rec, string> Finished;   // נקרא מתהליכון ההקלטה: הקלטה, שגיאה
+        long recorded;
+        public long Recorded { get { return Interlocked.Read(ref recorded); } }   // בבתים, מה שכבר נכתב לקובץ
         public bool Active { get { return thread != null; } }
 
         public void Start(int maxMinutes)
         {
             if (Active) return;
-            stop = false; Peak = 0; Level = 0;
+            stop = false; Peak = 0; Level = 0; Interlocked.Exchange(ref recorded, 0);
             Started = DateTime.Now;
             var rec = Current = new Rec { Id = Started.ToString("yyyy-MM-dd_HH-mm-ss", CultureInfo.InvariantCulture) };
             thread = new Thread(() =>
@@ -250,6 +252,7 @@ namespace Keshev
                                 next = (next + 1) % Buffers;
                             }
                             if (sinceHeader > 64000) { Wav.Header(fs, total); fs.Flush(); sinceHeader = 0; } // נשמר גם אם יש הפסקת חשמל
+                            fs.Flush(); Interlocked.Exchange(ref recorded, total);
                             if (resetDone) break;
                             if ((DateTime.UtcNow - lastData).TotalSeconds > 5)
                             { err = "המיקרופון התנתק. מה שהוקלט עד עכשיו נשמר."; waveInReset(h); break; }
@@ -287,25 +290,30 @@ namespace Keshev
         }
 
         // עותק מוגבר לתמלול: עוזר כשהדובר רחוק מהמיקרופון
-        public static void Boost(string src, string dst)
+        public static void Boost(string src, string dst) { Boost(src, dst, 0, long.MaxValue); }
+        public static void Boost(string src, string dst, long from, long to)
         {
             var hist = new long[32769]; long count = 0;
             var buf = new byte[1 << 16]; int n;
-            using (var f = File.OpenRead(src))
+            using (var f = Open(src))
             {
-                f.Position = 44;
-                while ((n = Fill(f, buf)) > 1)
+                f.Position = 44 + from; long left = to - from;
+                while ((n = Fill(f, buf, left)) > 1)
+                {
+                    left -= n;
                     for (int i = 0; i + 1 < n; i += 2) { hist[Math.Abs((int)(short)(buf[i] | buf[i + 1] << 8))]++; count++; }
+                }
             }
             long over = 0; int peak = 32768;
             while (peak > 1 && over < count / 2000) over += hist[peak--];
             double gain = Math.Min(12.0, Math.Max(1.0, 26000.0 / peak));
-            using (var f = File.OpenRead(src))
+            using (var f = Open(src))
             using (var o = new FileStream(dst, FileMode.Create, FileAccess.ReadWrite))
             {
-                Header(o, 0); f.Position = 44; long total = 0;
-                while ((n = Fill(f, buf)) > 1)
+                Header(o, 0); f.Position = 44 + from; long total = 0, left = to - from;
+                while ((n = Fill(f, buf, left)) > 1)
                 {
+                    left -= n;
                     n &= ~1;
                     for (int i = 0; i < n; i += 2)
                     {
@@ -318,10 +326,32 @@ namespace Keshev
                 Header(o, total);
             }
         }
-        static int Fill(Stream s, byte[] b)
+        // נפתח לקריאה גם בזמן שההקלטה עוד נכתבת
+        static FileStream Open(string p) { return new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite); }
+        // מוצא רגע שקט לחתוך בו, כדי לא לחתוך באמצע מילה
+        public static long Cut(string src, long from, long to)
         {
-            int t = 0, n;
-            while (t < b.Length && (n = s.Read(b, t, b.Length - t)) > 0) t += n;
+            const int frame = 3200; int cnt = (int)((to - from) / frame);
+            if (cnt <= 20) return to;
+            var e = new double[cnt]; var buf = new byte[frame];
+            using (var f = Open(src))
+            {
+                f.Position = 44 + from;
+                for (int i = 0; i < cnt; i++)
+                {
+                    int n = Fill(f, buf);
+                    for (int k = 0; k + 1 < n; k += 2) e[i] += Math.Abs((int)(short)(buf[k] | buf[k + 1] << 8));
+                }
+            }
+            int best = cnt - 2; double low = double.MaxValue;
+            for (int i = cnt / 2; i < cnt - 2; i++) { double v = e[i - 1] + e[i] + e[i + 1]; if (v <= low) { low = v; best = i; } }
+            return from + (long)best * frame + frame / 2;
+        }
+        static int Fill(Stream s, byte[] b) { return Fill(s, b, long.MaxValue); }
+        static int Fill(Stream s, byte[] b, long max)
+        {
+            int t = 0, n, want = (int)Math.Min(b.Length, max);
+            while (t < want && (n = s.Read(b, t, want - t)) > 0) t += n;
             return t;
         }
 
@@ -515,9 +545,14 @@ namespace Keshev
 
         public static string Transcribe(Rec rec, Model model, Action<int> progress)
         {
+            var t = Transcribe(rec, model, 0, long.MaxValue, progress);
+            return t == "" ? "(לא זוהה דיבור בהקלטה)" : t;
+        }
+        public static string Transcribe(Rec rec, Model model, long from, long to, Action<int> progress)
+        {
             var wav = Path.Combine(Paths.Temp, "job.wav"); var srt = Path.Combine(Paths.Temp, "job.srt");
             File.Delete(srt);
-            Wav.Boost(rec.Wav, wav);
+            Wav.Boost(rec.Wav, wav, from, to);
             int threads = Math.Max(2, Math.Min(8, Environment.ProcessorCount - 2));
             string log;
             // נתיבים יחסיים באנגלית בלבד, כדי שיעבוד גם כששם המשתמש ב-Windows בעברית
@@ -530,13 +565,13 @@ namespace Keshev
                 }, out log);
             File.Delete(wav);
             if (code != 0) throw new InvalidOperationException("התמלול נכשל (קוד " + code + ").\r\n" + Tail(log));
-            var text = File.Exists(srt) ? ParseSrt(File.ReadAllText(srt, Encoding.UTF8)) : "";
+            var text = File.Exists(srt) ? ParseSrt(File.ReadAllText(srt, Encoding.UTF8), from / 32000.0) : "";
             File.Delete(srt);
-            return text == "" ? "(לא זוהה דיבור בהקלטה)" : text;
+            return text;
         }
         static string Tail(string s) { return s.Length > 400 ? s.Substring(s.Length - 400) : s; }
 
-        public static string ParseSrt(string s)
+        public static string ParseSrt(string s, double offset)
         {
             var sb = new StringBuilder(); string prev = null; int repeats = 0;
             foreach (var blk in s.Replace("\r", "").Split(new[] { "\n\n" }, StringSplitOptions.RemoveEmptyEntries))
@@ -547,8 +582,8 @@ namespace Keshev
                 if (text == "") continue;
                 if (text == prev) { if (++repeats >= 2) continue; } else repeats = 0; // חזרות סרק
                 prev = text;
-                var t = ln[1].Substring(0, 8);
-                sb.Append('[').Append(t.StartsWith("00:") ? t.Substring(3) : t).Append("] ").Append(text).Append("\r\n");
+                TimeSpan at; TimeSpan.TryParse(ln[1].Substring(0, 8), CultureInfo.InvariantCulture, out at);
+                sb.Append('[').Append(Rec.Clock(at + TimeSpan.FromSeconds(offset))).Append("] ").Append(text).Append("\r\n");
             }
             return sb.ToString().Trim();
         }

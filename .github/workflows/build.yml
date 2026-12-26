@@ -22,7 +22,7 @@ jobs:
           sleep 1; cat out/mail.txt
       - name: screen
         if: always()
-        timeout-minutes: 4
+        timeout-minutes: 9
         continue-on-error: true
         run: |
           export KESHEV_TEST=1; ls ~/Library/Application\ Support/Keshev/recordings
@@ -33,6 +33,12 @@ jobs:
           (mac/build/Keshev.app/Contents/MacOS/Keshev >> out/app.txt 2>&1 &) ; sleep 5
           osascript -e 'tell application "System Events" to key code 15 using {control down, shift down}'; sleep 6; osascript -e 'tell application "System Events" to key code 15 using {control down, shift down}'; sleep 5; screencapture -x out/mac5.png
           pkill Keshev; sleep 1; (KESHEV_TEST=settings mac/build/Keshev.app/Contents/MacOS/Keshev >> out/app.txt 2>&1 &) ; sleep 6; screencapture -x out/mac4.png
+          pkill Keshev || true; sleep 1; brew install -q blackhole-2ch switchaudio-osx >/dev/null 2>&1 || true; sudo killall coreaudiod; sleep 5
+          SwitchAudioSource -t input -s "BlackHole 2ch"; SwitchAudioSource -t output -s "BlackHole 2ch"; osascript -e 'set volume output volume 100' -e 'set volume input volume 100'
+          rm -f "$S" ~/Library/Application\ Support/Keshev/recordings/*; (mac/build/Keshev.app/Contents/MacOS/Keshev >> out/app.txt 2>&1 &) ; sleep 5
+          osascript -e 'tell application "System Events" to key code 15 using {control down, shift down}'; sleep 1
+          for i in 1 2 3 4 5; do afplay out/he.wav; done; screencapture -x out/live1.png; for i in 1 2 3 4 5 6; do afplay out/he.wav; done; screencapture -x out/live2.png
+          osascript -e 'tell application "System Events" to key code 15 using {control down, shift down}'; sleep 100; screencapture -x out/live3.png; cat ~/Library/Application\ Support/Keshev/recordings/*.txt > out/live.txt
           ls -la ~/Library/Application\ Support/Keshev/recordings | tee -a out/app.txt; pgrep -l Keshev | tee -a out/app.txt
       - run: cd mac/build && ditto -c -k --keepParent Keshev.app ../../out/Keshev-Mac.zip
       - uses: actions/upload-artifact@v4
@@ -90,8 +96,8 @@ jobs:
         with: { path: r }
       - run: |
           (cd r/win && cp ../../windows/instructions.txt "הוראות.txt" && zip -q ../../Keshev-Windows.zip Keshev.exe "הוראות.txt"); mv r/mac/Keshev-Mac.zip .
-          gh release view v1.1 >/dev/null 2>&1 || gh release create v1.1 --target "$GITHUB_SHA" -t "קשב 1.1" -n "הורדה והוראות: https://avieotok.github.io/keshev/"
-          gh release upload v1.1 Keshev-Windows.zip Keshev-Mac.zip --clobber
+          gh release view v1.2 >/dev/null 2>&1 || gh release create v1.2 --target "$GITHUB_SHA" -t "קשב 1.2" -n "הורדה והוראות: https://avieotok.github.io/keshev/"
+          gh release upload v1.2 Keshev-Windows.zip Keshev-Mac.zip --clobber
   results:
     needs: [mac, windows]
     if: always()

@@ -93,13 +93,29 @@ enum Wav {
         s("RIFF"); u32(36 + n); s("WAVEfmt "); u32(16); u16(1); u16(1); u32(16000); u32(32000); u16(2); u16(16); s("data"); u32(n)
         return d
     }
+    // דגימות מתוך ההקלטה, גם בזמן שהיא עוד נכתבת. הטווח נמדד בדגימות
+    static func samples(_ src: URL, _ r: Range<Int>) throws -> [Int16] {
+        let h = try FileHandle(forReadingFrom: src); defer { try? h.close() }
+        try h.seek(toOffset: UInt64(44 + r.lowerBound * 2))
+        let d = try (r.upperBound == Int.max ? h.readToEnd() : h.read(upToCount: r.count * 2)) ?? Data()
+        var p = [Int16](repeating: 0, count: d.count / 2)
+        _ = p.withUnsafeMutableBytes { d.copyBytes(to: $0, from: 0..<(d.count / 2 * 2)) }
+        return p
+    }
+    // מוצא רגע שקט לחתוך בו, כדי לא לחתוך באמצע מילה
+    static func cut(_ src: URL, _ r: Range<Int>) throws -> Int {
+        let p = try samples(src, r), f = 1600, n = p.count / f
+        guard n > 20 else { return r.upperBound }
+        let e = (0..<n).map { i in p[(i * f)..<((i + 1) * f)].reduce(0.0) { $0 + abs(Double($1)) } }
+        var best = n - 2, low = Double.infinity
+        for i in (n / 2)..<(n - 2) { let v = e[i - 1] + e[i] + e[i + 1]; if v <= low { low = v; best = i } }
+        return r.lowerBound + best * f + f / 2
+    }
     // עותק מוגבר לתמלול: עוזר כשהדובר רחוק מהמיקרופון
-    static func boost(_ src: URL, _ dst: URL) throws {
-        let all = try Data(contentsOf: src, options: .mappedIfSafe)
-        guard all.count > 46 else { throw Oops("ההקלטה ריקה.") }
-        let n = (all.count - 44) / 2
-        var pcm = [Int16](repeating: 0, count: n)
-        _ = pcm.withUnsafeMutableBytes { all.copyBytes(to: $0, from: 44..<(44 + n * 2)) }
+    static func boost(_ src: URL, _ dst: URL, _ part: Range<Int>? = nil) throws {
+        var pcm = try samples(src, part ?? 0..<Int.max)
+        guard pcm.count > 1 else { throw Oops("ההקלטה ריקה.") }
+        let n = pcm.count
         var hist = [Int](repeating: 0, count: 32769)
         for v in pcm { hist[abs(Int(v))] += 1 }
         var peak = 32768, over = 0
@@ -118,6 +134,7 @@ final class Recorder {
     private var activity: NSObjectProtocol?
     private(set) var current: Rec?, started = Date(), lastData = Date(), peak = 0, level = 0
     var active: Bool { queue != nil }
+    var recorded: Int { lock.lock(); defer { lock.unlock() }; return total / 2 }   // בדגימות
 
     func start() throws {
         guard queue == nil else { return }
@@ -193,19 +210,20 @@ enum Engine {
         p.waitUntilExit(); running = nil
         return (p.terminationStatus, log + String(decoding: rest, as: UTF8.self))
     }
-    static func transcribe(_ rec: Rec, _ m: Model, _ progress: @escaping (Int) -> Void) throws -> String {
+    static func transcribe(_ rec: Rec, _ m: Model, part: Range<Int>? = nil, _ progress: @escaping (Int) -> Void) throws -> String {
         let wav = Paths.temp.appendingPathComponent("job.wav"), srt = Paths.temp.appendingPathComponent("job.srt")
-        remove(srt); try Wav.boost(rec.wav, wav); defer { remove(wav); remove(srt) }
+        remove(srt); try Wav.boost(rec.wav, wav, part); defer { remove(wav); remove(srt) }
         let threads = max(2, min(8, ProcessInfo.processInfo.activeProcessorCount - 2))
         let (code, log) = try exec("whisper-cli", ["-m", m.path.path, "-f", wav.path, "-l", m.lang, "-t", "\(threads)", "--vad", "--vad-model",
             Paths.engine.appendingPathComponent("vad.bin").path, "-osrt", "-of", Paths.temp.appendingPathComponent("job").path, "-np", "-pp"]) { s in
             if let r = s.range(of: "progress ="), let v = Int(s[r.upperBound...].trimmingCharacters(in: CharacterSet(charactersIn: " %"))) { progress(max(0, min(99, v))) }
         }
         if code != 0 { throw Oops("התמלול נכשל (קוד \(code)). " + log.suffix(300)) }
-        let t = parse((try? String(contentsOf: srt, encoding: .utf8)) ?? "")
+        let t = parse((try? String(contentsOf: srt, encoding: .utf8)) ?? "", Double(part?.lowerBound ?? 0) / 16000)
+        if part != nil { return t }
         return t == "" ? "(לא זוהה דיבור בהקלטה)" : t
     }
-    static func parse(_ s: String) -> String {
+    static func parse(_ s: String, _ offset: Double = 0) -> String {
         var out: [String] = [], prev = "", again = 0
         for blk in s.replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n\n") {
             let l = blk.trimmingCharacters(in: .newlines).components(separatedBy: "\n")
@@ -213,8 +231,8 @@ enum Engine {
             let t = l[2...].joined(separator: " ").trimmingCharacters(in: .whitespaces)
             if t == "" { continue }
             if t == prev { again += 1; if again >= 2 { continue } } else { again = 0 } // חזרות סרק
-            prev = t; let c = String(l[1].prefix(8))
-            out.append("[" + (c.hasPrefix("00:") ? String(c.dropFirst(3)) : c) + "] " + t)
+            prev = t; let c = l[1].prefix(8).split(separator: ":").reduce(0.0) { $0 * 60 + (Double($1) ?? 0) }
+            out.append("[" + clock(c + offset) + "] " + t)
         }
         return out.joined(separator: "\n")
     }

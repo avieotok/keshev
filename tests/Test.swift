@@ -7,7 +7,8 @@ import Foundation
         try old.write(to: Paths.settings, atomically: true, encoding: .utf8)
         guard Settings.load().mailTo == "a@b.co", !Settings.load().onlyRecord else { print("BAD settings"); exit(1) }
         var ns = Settings(); ns.onlyRecord = true; ns.save(); guard Settings.load().onlyRecord else { print("BAD only"); exit(1) }; remove(Paths.settings); print("SETTINGS OK")
-        assert(Engine.parse("1\n00:00:01,000 --> x\n שלום\n\n2\n01:02:03,000 --> x\nכן\n") == "[00:01] שלום\n[01:02:03] כן")
+        assert(Engine.parse("1\n00:00:01,000 --> x\n שלום\n\n2\n01:02:03,000 --> x\nכן\n") == "[00:01] שלום\n[1:02:03] כן")
+        guard Engine.parse("1\n00:00:01,000 --> x\nהי\n", 65) == "[01:06] הי" else { print("BAD offset"); exit(1) }
         let r = Rec(id: "2026-12-26_18-40-05"), src = URL(fileURLWithPath: CommandLine.arguments[1])
         remove(r.wav); try FileManager.default.copyItem(at: src, to: r.wav); r.setName("משה מהלוגיסטיקה")
         let sem = DispatchSemaphore(value: 0); var err: Error?
@@ -19,6 +20,9 @@ import Foundation
         let t0 = Date(); let txt = try Engine.transcribe(r, m) { _ in }
         print("RESULT", txt, "len", r.length, "took", Date().timeIntervalSince(t0)); try r.setText(txt)
         guard txt.contains("ארגזים") || txt.contains("שלישי") else { print("BAD TEXT"); exit(1) }
+        let n = Int(r.length * 16000), c = try Wav.cut(r.wav, 0..<n)
+        let a = try Engine.transcribe(r, m, part: 0..<c) { _ in }, b = try Engine.transcribe(r, m, part: c..<n) { _ in }
+        print("LIVE cut \(Double(c) / 16000)\n" + a + "\n" + b); guard (a + b).contains("ארגזים") else { exit(1) }
         var s = Settings(); s.gmail = "me@example.com"
         try Mailer.gmail(r, s, to: "you@example.com", server: "smtp://127.0.0.1:2525", pass: "abcd efgh"); print("MAIL OK")
     }

@@ -37,12 +37,16 @@ final class Hub: ObservableObject {
     @Published var sending = false
     @Published var showSettings = false
     @Published var playing = false
+    @Published var live: Rec?            // השיחה שמתומללת תוך כדי הקלטה
+    @Published var liveText = ""
+    private var livePos = 0
+    private var liveBusy = false
     let mic = Recorder()
     var icon: () -> Void = {}
     private var timer: Timer?, quietWarned = false, player: AVAudioPlayer?, playTimer: Timer?
 
     func refresh() {
-        recs = Rec.all().filter { $0 != mic.current }
+        recs = Rec.all().filter { $0 != mic.current || $0 == live }
         if selected == nil || !recs.contains(where: { $0.id == selected }) { selected = recs.first?.id }
     }
     var current: Rec? { recs.first { $0.id == selected } }
@@ -60,11 +64,14 @@ final class Hub: ObservableObject {
         stopPlay(); notice = ""; quietWarned = false
         do { try mic.start() } catch { warn(error.localizedDescription); return }
         recording = true; elapsed = 0; icon()
+        if !set.onlyRecord, Model.of(set.language).ready, let r = mic.current {
+            live = r; liveText = ""; livePos = 0; refresh(); selected = r.id
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(timer!, forMode: .common)
     }
     private func tick() {
-        elapsed = Date().timeIntervalSince(mic.started); level = mic.level
+        elapsed = Date().timeIntervalSince(mic.started); level = mic.level; pumpLive()
         if Date().timeIntervalSince(mic.lastData) > 5 { finish("המיקרופון התנתק. מה שהוקלט עד עכשיו נשמר."); return }
         if elapsed >= Double(set.maxMinutes * 60) { finish(nil); return }
         if !quietWarned && elapsed > 4 && mic.peak < 8 { quietWarned = true; warn("ההקלטה פועלת אבל לא נשמע כלום. בדוק שהמיקרופון מחובר ולא מושתק.") }
@@ -74,9 +81,10 @@ final class Hub: ObservableObject {
         let r = mic.stop(); recording = false; icon()
         if let e = err { warn(e) }
         guard let r = r else { return }
-        if r.length < 1 { r.delete(); refresh(); return } // לחיצה כפולה בטעות
+        if r.length < 1 { live = nil; r.delete(); refresh(); pump(); return } // לחיצה כפולה בטעות
         if set.onlyRecord { r.setOnly(true) }
-        refresh(); selected = r.id; if !set.onlyRecord { enqueue(r, set.language) }
+        refresh(); selected = r.id
+        if live == r { pumpLive() } else if !set.onlyRecord { enqueue(r, set.language) }
     }
     func warn(_ t: String) {
         notice = t; icon()
@@ -84,6 +92,40 @@ final class Hub: ObservableObject {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
     }
 
+    // ---- תמלול חי: כל פעם לוקח את כל מה שהוקלט מאז הקטע הקודם, כך שגם מחשב איטי לא נתקע ----
+    func pumpLive() {
+        guard let r = live, !liveBusy, busyID == nil else { return }
+        let total = recording ? mic.recorded : Int(r.length * 16000), from = livePos, done = !recording
+        if !done && total - from < 16000 * (from == 0 ? 6 : 10) { return }
+        if done && total - from < 8000 { endLive(r); return }
+        liveBusy = true; let m = Model.of(set.language)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let res = Result { () throws -> (Int, String) in
+                let end = done ? total : try Wav.cut(r.wav, from..<total)
+                return (end, try Engine.transcribe(r, m, part: from..<end) { _ in })
+            }
+            DispatchQueue.main.async {
+                self.liveBusy = false
+                guard self.live == r else { self.pump(); self.pumpLive(); return }
+                switch res {
+                case .success(let (end, t)):
+                    self.livePos = end; if t != "" { self.liveText += (self.liveText == "" ? "" : "\n") + t }
+                    self.pumpLive()
+                case .failure: // לא הצליח תוך כדי: מתמללים את כל השיחה בסוף
+                    self.live = nil; self.refresh(); if !self.recording { self.enqueue(r, self.set.language) }
+                }
+            }
+        }
+    }
+    private func endLive(_ r: Rec) {
+        let t = liveText == "" ? "(לא זוהה דיבור בהקלטה)" : liveText
+        live = nil; saved(r, t); refresh(); pump()
+    }
+    private func saved(_ r: Rec, _ t: String) {
+        guard exists(r.wav) else { return }
+        do { try r.setText(t); textVersion += 1 } catch { failed[r.id] = error.localizedDescription }
+        if set.autoMail && set.gmailReady && set.mailTo != "" { send(r, set.mailTo) }
+    }
     // ---- תור תמלול ----
     func enqueue(_ r: Rec, _ lang: String) {
         if busyID == r.id || waiting.contains(where: { $0.0 == r }) { return }
@@ -91,10 +133,12 @@ final class Hub: ObservableObject {
     }
     func setOnly(_ v: Bool) {
         set.onlyRecord = v; set.save()
-        if v { waiting.forEach { $0.0.setOnly(true) }; waiting = [] }
+        if v { waiting.forEach { $0.0.setOnly(true) }; waiting = []
+            if let r = live { live = nil; if !recording { r.setOnly(true) }; refresh() }
+        }
     }
     func pump() {
-        guard busyID == nil, let i = waiting.firstIndex(where: { Model.of($0.1).ready }) else { return }
+        guard busyID == nil, live == nil, !liveBusy, let i = waiting.firstIndex(where: { Model.of($0.1).ready }) else { return }
         let (r, lang) = waiting.remove(at: i); busyID = r.id; busyPercent = 0
         DispatchQueue.global(qos: .utility).async {
             let res = Result { try Engine.transcribe(r, Model.of(lang)) { p in DispatchQueue.main.async { if self.busyID == r.id { self.busyPercent = p } } } }
@@ -103,16 +147,14 @@ final class Hub: ObservableObject {
                 switch res {
                 case .failure(let e): self.failed[r.id] = e.localizedDescription; self.warn("התמלול לא הצליח. אפשר לנסות שוב מתוך חלון השיחות.")
                 case .success(let t):
-                    if exists(r.wav) {
-                        do { try r.setText(t); self.textVersion += 1 } catch { self.failed[r.id] = error.localizedDescription }
-                        if self.set.autoMail && self.set.gmailReady && self.set.mailTo != "" { self.send(r, self.set.mailTo) }
-                    }
+                    self.saved(r, t)
                 }
-                self.pump()
+                self.pumpLive(); self.pump()
             }
         }
     }
     func status(_ r: Rec) -> (String, Color) {
+        if live == r { return (recording ? "מקליט ומתמלל" : "מסיים תמלול...", .violet) }
         if busyID == r.id { return ("מתמלל... \(busyPercent)%", .violet) }
         if waiting.contains(where: { $0.0 == r }) { return ("ממתין לתמלול", .violet) }
         if failed[r.id] != nil { return ("התמלול נכשל", .coral) }
@@ -221,7 +263,7 @@ struct MainView: View {
             Logo(live: hub.recording)
             VStack(alignment: .leading, spacing: 2) {
                 Text("קשב").font(.system(size: 27, weight: .bold)).foregroundColor(.white)
-                Text(hub.recording ? "מקליט עכשיו  " + clock(hub.elapsed) : hub.busyID != nil ? "מתמלל שיחה  \(hub.busyPercent)%" : "מוכן. להתחלה ולעצירה: \(hub.set.rec.name)  או  Ctrl+Shift+R")
+                Text(hub.recording ? (hub.live != nil ? "מקליט ומתמלל  " : "מקליט עכשיו  ") + clock(hub.elapsed) : hub.busyID != nil ? "מתמלל שיחה  \(hub.busyPercent)%" : "מוכן. להתחלה ולעצירה: \(hub.set.rec.name)  או  Ctrl+Shift+R")
                     .font(.system(size: 14)).foregroundColor(hub.recording ? .sun : Color(215, 240, 244))
             }
             Spacer()
@@ -268,20 +310,31 @@ struct MainView: View {
         Text("עדיין אין שיחות.\n\nלחץ \(hub.set.rec.name) או Ctrl+Shift+R\nכדי להתחיל להקליט, ולחץ שוב כדי לעצור.").font(.system(size: 18)).multilineTextAlignment(.center).foregroundColor(.soft).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     func detail(_ r: Rec) -> some View {
-        let has = r.hasText, busy = hub.busyID == r.id
+        let has = r.hasText, live = hub.live == r, busy = hub.busyID == r.id || live
         return VStack(alignment: .leading, spacing: 9) {
             HStack { Text("עם מי דיברתי:").font(.system(size: 14, weight: .bold)); TextField("", text: $name).textFieldStyle(.roundedBorder).font(.system(size: 15)).onChange(of: name) { _ in save() } }
             HStack(spacing: 6) {
                 Pill(t: "נתח עם Claude", c: .violet) { save(); hub.analyze(r) }.disabled(!has)
-                Pill(t: "שלח במייל", c: .teal2) { save(); mailTo = hub.set.mailTo; mailBad = false; askMail = true }.disabled(hub.sending)
+                Pill(t: "שלח במייל", c: .teal2) { save(); mailTo = hub.set.mailTo; mailBad = false; askMail = true }.disabled(hub.sending || live)
                 Pill(t: hub.playing ? "עצור" : "השמע", c: .mint) { hub.play(r) }.disabled(hub.recording)
                 Pill(t: "העתק", c: .deep) { save(); copyText(Mailer.body(r)); hub.info = "הטקסט הועתק." }.disabled(!has)
                 Pill(t: has ? "תמלל שוב" : "תמלל", c: .soft) { again(r) }.disabled(busy)
                 Pill(t: "מחק", c: .coral) { hub.delete(r) }.disabled(busy)
             }
-            TextEditor(text: $text).font(.system(size: 16)).disabled(!has || busy).padding(5).overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.soft.opacity(0.4)))
+            if live {
+                ScrollViewReader { sc in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(hub.liveText == "" ? "מקשיב... הטקסט יופיע כאן תוך כדי השיחה." : hub.liveText).font(.system(size: 16)).foregroundColor(hub.liveText == "" ? .soft : .ink).frame(maxWidth: .infinity, alignment: .leading)
+                            Color.clear.frame(height: 1).id("end")
+                        }.padding(10)
+                    }.onChange(of: hub.liveText) { _ in sc.scrollTo("end") }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity).overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.violet, lineWidth: 2))
+            } else {
+              TextEditor(text: $text).font(.system(size: 16)).disabled(!has || busy).padding(5).overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.soft.opacity(0.4)))
                 .onChange(of: text) { _ in save() }
-            Text(hub.failed[r.id] ?? (hub.info != "" ? hub.info : busy ? "מתמלל עכשיו. אפשר להמשיך לעבוד כרגיל." : has ? "" : r.only ? "הקלטה בלבד. אם תרצה תמלול, לחץ על תמלל." : "התמלול יתחיל לבד כשיגיע התור.")).font(.system(size: 13)).foregroundColor(.soft).lineLimit(2)
+            }
+            Text(hub.failed[r.id] ?? (hub.info != "" ? hub.info : live ? "התמלול רץ תוך כדי השיחה." : busy ? "מתמלל עכשיו. אפשר להמשיך לעבוד כרגיל." : has ? "" : r.only ? "הקלטה בלבד. אם תרצה תמלול, לחץ על תמלל." : "התמלול יתחיל לבד כשיגיע התור.")).font(.system(size: 13)).foregroundColor(.soft).lineLimit(2)
         }.padding(14).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     var mailSheet: some View {

@@ -17,7 +17,7 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("קשב")]
 [assembly: AssemblyCompany("אבידן קוטאי")]
 [assembly: AssemblyDescription("הקלטה, תמלול ושליחה במייל")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 namespace Keshev
 {
@@ -58,6 +58,8 @@ namespace Keshev
         public readonly Dictionary<string, string> Failed = new Dictionary<string, string>();
         public string Busy = ""; public int BusyPercent = -1; public string BusyId;
         public string SetupError = "";
+        public Rec Live; public string LiveText = "";   // השיחה שמתומללת תוך כדי הקלטה
+        long livePos; bool liveBusy;
         public event Action Changed;
         readonly NotifyIcon tray = new NotifyIcon();
         readonly LinkedList<KeyValuePair<Rec, string>> queue = new LinkedList<KeyValuePair<Rec, string>>();
@@ -143,11 +145,49 @@ namespace Keshev
             quietWarned = false;
             Mic.Start(Set.MaxMinutes);
             tray.Icon = live; tray.Text = "קשב - מקליט"; miRec.Text = "עצור הקלטה";
+            if (!Set.RecordOnly && SetupError == "" && Model.For(Set.Language).Ready) { Live = Mic.Current; LiveText = ""; livePos = 0; }
             tick.Start(); Raise();
+        }
+        // ---- תמלול חי: כל פעם לוקח את כל מה שהוקלט מאז הקטע הקודם, כך שגם מחשב איטי לא נתקע ----
+        void PumpLive()
+        {
+            var r = Live;
+            if (r == null || liveBusy || worker || exiting) return;
+            bool done = !Mic.Active; long from = livePos, total = done ? (long)(r.Length.TotalSeconds * 32000) / 2 * 2 : Mic.Recorded;
+            if (!done && total - from < 32000 * (from == 0 ? 6 : 10)) return;
+            if (done && total - from < 16000) { EndLive(r); return; }
+            liveBusy = true; var model = Model.For(Set.Language);
+            new Thread(() =>
+            {
+                string t = null; long end = total;
+                try { if (!done) end = Wav.Cut(r.Wav, from, total); t = Engine.Transcribe(r, model, from, end, p => { }); }
+                catch (Exception) { }
+                Post(() =>
+                {
+                    liveBusy = false;
+                    if (Live != r) { Pump(); PumpLive(); return; }
+                    if (t == null) { Live = null; if (!Mic.Active) Enqueue(r, Set.Language); Raise(); return; } // לא הצליח תוך כדי: מתמללים הכל בסוף
+                    livePos = end; if (t != "") LiveText += (LiveText == "" ? "" : "\r\n") + t;
+                    PumpLive(); Raise();
+                });
+            }) { IsBackground = true }.Start();
+        }
+        void EndLive(Rec r)
+        {
+            Live = null; Saved(r, LiveText == "" ? "(לא זוהה דיבור בהקלטה)" : LiveText);
+            Raise(); Pump();
+        }
+        void Saved(Rec r, string text)
+        {
+            if (!File.Exists(r.Wav)) return;
+            r.Text = text;
+            if (Set.AutoMail && Set.GmailReady && Set.MailTo != "") Send(r, Set.MailTo, null);
+            if (win != null) win.TextArrived(r.Id);
         }
         void OnTick()
         {
             if (!Mic.Active) return;
+            PumpLive();
             var len = DateTime.Now - Mic.Started;
             tray.Text = "קשב - מקליט " + Rec.Clock(len);
             // מיקרופון מושתק או חסום נותן שקט מוחלט
@@ -164,7 +204,8 @@ namespace Keshev
             if (err != null) Notify("בעיה בהקלטה", err, true);
             if (File.Exists(r.Wav))
             {
-                if (r.Length.TotalSeconds < 1) r.Delete(); // לחיצה כפולה בטעות
+                if (r.Length.TotalSeconds < 1) { Live = null; r.Delete(); Pump(); } // לחיצה כפולה בטעות
+                else if (Live != null && Live.Id == r.Id) PumpLive();
                 else if (Set.RecordOnly) r.Only = true;
                 else Enqueue(r, Set.Language);
             }
@@ -193,7 +234,11 @@ namespace Keshev
         public void SetRecordOnly(bool v)
         {
             Set.RecordOnly = v; Set.Save();
-            if (v) { foreach (var q in queue) q.Key.Only = true; queue.Clear(); }
+            if (v)
+            {
+                foreach (var q in queue) q.Key.Only = true; queue.Clear();
+                if (Live != null) { if (!Mic.Active) Live.Only = true; Live = null; }
+            }
             Raise();
         }
         public bool Waiting(string id) { foreach (var q in queue) if (q.Key.Id == id) return true; return false; }
@@ -204,7 +249,7 @@ namespace Keshev
         }
         void Pump()
         {
-            if (worker || exiting || SetupError != "") return;
+            if (worker || liveBusy || Live != null || exiting || SetupError != "") return;
             LinkedListNode<KeyValuePair<Rec, string>> n = queue.First;
             while (n != null && !Model.For(n.Value.Value).Ready) n = n.Next; // ממתין להורדת המודל
             if (n == null) return;
@@ -220,13 +265,8 @@ namespace Keshev
                 {
                     worker = false; BusyId = null; Busy = ""; BusyPercent = -1;
                     if (err != null) { Failed[rec.Id] = err; if (!exiting) Notify("התמלול לא הצליח", "אפשר לנסות שוב מתוך חלון השיחות.", true); }
-                    else if (File.Exists(rec.Wav))
-                    {
-                        rec.Text = text;
-                        if (Set.AutoMail && Set.GmailReady && Set.MailTo != "") Send(rec, Set.MailTo, null);
-                        if (win != null) win.TextArrived(rec.Id);
-                    }
-                    Raise(); Pump();
+                    else Saved(rec, text);
+                    Raise(); PumpLive(); Pump();
                 });
             }) { IsBackground = true }.Start();
         }
@@ -510,7 +550,7 @@ namespace Keshev
         void HeadText()
         {
             head.Live = hub.Mic.Active;
-            head.Sub = hub.Mic.Active ? "מקליט עכשיו  " + Rec.Clock(DateTime.Now - hub.Mic.Started)
+            head.Sub = hub.Mic.Active ? (hub.Live != null ? "מקליט ומתמלל  " : "מקליט עכשיו  ") + Rec.Clock(DateTime.Now - hub.Mic.Started)
                 : hub.Busy != "" ? hub.Busy + "  " + Math.Max(0, hub.BusyPercent) + "%"
                 : "מוכן. להתחלה ולעצירה: " + Ui.KeyName(hub.Set.RecMods, hub.Set.RecKey);
             btnRec.Text = hub.Mic.Active ? "עצור הקלטה" : "התחל הקלטה";
@@ -539,7 +579,7 @@ namespace Keshev
             }
             // רשימה
             var all = Rec.All();
-            if (hub.Mic.Active && hub.Mic.Current != null) all.RemoveAll(r => r.Id == hub.Mic.Current.Id);
+            if (hub.Mic.Active && hub.Mic.Current != null && hub.Live == null) all.RemoveAll(r => r.Id == hub.Mic.Current.Id);
             var key = string.Join("|", all.ConvertAll(r => r.Id));
             if (key != listKey)
             {
@@ -553,13 +593,23 @@ namespace Keshev
             }
             else list.Invalidate();
             empty.Text = "עדיין אין שיחות.\n\nלחץ " + Ui.KeyName(hub.Set.RecMods, hub.Set.RecKey) + " כדי להתחיל להקליט,\nולחץ שוב כדי לעצור.";
+            ShowLive();
             pane.Visible = all.Count > 0; empty.Visible = all.Count == 0;
             Buttons();
         }
 
+        bool IsLive(Rec r) { return r != null && hub.Live != null && hub.Live.Id == r.Id; }
+        void ShowLive()
+        {
+            if (!IsLive(Sel)) return;
+            var t = hub.LiveText == "" ? "מקשיב... הטקסט יופיע כאן תוך כדי השיחה." : hub.LiveText;
+            if (text.Text == t) return;
+            loading = true; text.Text = t; text.Select(t.Length, 0); text.ScrollToCaret(); loading = false;
+        }
         string Status(Rec r)
         {
             string err;
+            if (IsLive(r)) return hub.Mic.Active ? "מקליט ומתמלל" : "מסיים תמלול";
             if (hub.BusyId == r.Id) return "מתמלל... " + Math.Max(0, hub.BusyPercent) + "%";
             if (hub.Waiting(r.Id)) return "ממתין לתמלול";
             if (hub.Failed.TryGetValue(r.Id, out err)) return "התמלול נכשל";
@@ -589,7 +639,7 @@ namespace Keshev
             var r = Sel;
             if (r != null && r.Id == shown) { Buttons(); return; }
             SaveEdits(); Player.Stop();
-            Fill(r); list.Invalidate();
+            Fill(r); ShowLive(); list.Invalidate();
         }
         void Fill(Rec r)
         {
@@ -613,14 +663,14 @@ namespace Keshev
         }
         void Buttons()
         {
-            var r = Sel; bool has = r != null && r.HasText, busy = r != null && (hub.BusyId == r.Id || hub.Waiting(r.Id));
+            var r = Sel; bool live = IsLive(r), has = r != null && r.HasText, busy = live || r != null && (hub.BusyId == r.Id || hub.Waiting(r.Id));
             btnPlay.Enabled = r != null && !hub.Mic.Active; btnPlay.Text = Player.Playing != null ? "עצור" : "השמע"; btnPlay.Invalidate();
-            btnClaude.Enabled = btnCopy.Enabled = has; btnMail.Enabled = r != null && !sending; btnAgain.Text = has ? "תמלל שוב" : "תמלל"; btnAgain.Invalidate(); btnAgain.Enabled = r != null && !busy; btnDelete.Enabled = r != null && !(r != null && hub.BusyId == r.Id);
+            btnClaude.Enabled = btnCopy.Enabled = has; btnMail.Enabled = r != null && !sending && !live; btnAgain.Text = has ? "תמלל שוב" : "תמלל"; btnAgain.Invalidate(); btnAgain.Enabled = r != null && !busy; btnDelete.Enabled = r != null && !live && hub.BusyId != r.Id;
             text.ReadOnly = !has || busy;
             string err;
             if (r != null && !has && info.Text == "") info.Text = "";
             if (r != null && hub.Failed.TryGetValue(r.Id, out err)) info.Text = err.Replace("\r\n", " ");
-            else if (busy && !has) info.Text = hub.BusyId == r.Id ? "מתמלל עכשיו. אפשר להמשיך לעבוד כרגיל." : "התמלול יתחיל לבד כשיגיע התור.";
+            else if (busy && !has) info.Text = live ? "התמלול רץ תוך כדי השיחה." : hub.BusyId == r.Id ? "מתמלל עכשיו. אפשר להמשיך לעבוד כרגיל." : "התמלול יתחיל לבד כשיגיע התור.";
             else if (r != null && !has && r.Only) { if (info.Text == "" || info.Text.StartsWith("התמלול")) info.Text = "הקלטה בלבד. אם תרצה תמלול, לחץ על תמלל."; }
             else if (info.Text.StartsWith("הקלטה בלבד") || info.Text.StartsWith("מתמלל") || info.Text.StartsWith("התמלול")) info.Text = "";
         }
