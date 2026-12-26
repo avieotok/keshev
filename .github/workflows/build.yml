@@ -1,8 +1,18 @@
 name: build
 on: { push: { branches: [main] }, workflow_dispatch: {} }
 permissions: { contents: write }
+concurrency: { group: build, cancel-in-progress: true }
 jobs:
+  manifest: # משלים קובץ גרסה לפרסום האחרון אם חסר, כדי שאפשר יהיה לבדוק מולו את העדכון העצמי
+    runs-on: ubuntu-latest
+    env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+    steps:
+      - run: |
+          V=$(gh release view --json tagName -q .tagName); gh release view "$V" --json assets -q '.assets[].name' | grep -qx update.txt && exit 0
+          gh release download "$V" -p '*.zip'; printf 'version=%s\nmac=%s\nwindows=%s\n' "${V#v}" "$(sha256sum Keshev-Mac.zip | cut -d' ' -f1)" "$(sha256sum Keshev-Windows.zip | cut -d' ' -f1)" > update.txt
+          gh release upload "$V" update.txt; cat update.txt
   mac:
+    needs: manifest
     runs-on: macos-15
     timeout-minutes: 45
     steps:
