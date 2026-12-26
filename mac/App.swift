@@ -45,6 +45,35 @@ final class Hub: ObservableObject {
     var icon: () -> Void = {}
     private var timer: Timer?, quietWarned = false, player: AVAudioPlayer?, playTimer: Timer?
 
+    // ---- עדכון עצמי: מוריד ברקע, ומחליף רק כשלא מקליטים, לא מתמללים והחלון סגור ----
+    var windowOpen: () -> Bool = { false }
+    private var staged: (String, URL)?, checking = false, lastCheck = Date.distantPast
+    func updateTick() {
+        if let (v, app) = staged {
+            guard !mic.active, live == nil, !liveBusy, busyID == nil, downloading == nil, !sending, !playing, !windowOpen() else { return }
+            staged = nil
+            do { try Updater.swap(app) } catch { warn("גרסה \(v) מוכנה, אבל המק לא הרשה להתקין אותה לבד. הורד אותה מהדף avieotok.github.io/keshev"); set.autoUpdate = false; set.save(); return }
+            let c = NSWorkspace.OpenConfiguration(); c.createsNewApplicationInstance = true; c.activates = false; c.arguments = ["--background"]
+            NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: c) { _, _ in DispatchQueue.main.async { NSApp.terminate(nil) } }
+        } else if set.autoUpdate && Date().timeIntervalSince(lastCheck) > 6 * 3600 { checkUpdate(false) }
+    }
+    func checkUpdate(_ byHand: Bool) {
+        guard !checking, staged == nil else { if byHand { warn("העדכון כבר ירד. הוא יותקן כשהחלון סגור.") }; return }
+        let p = Bundle.main.bundlePath; guard p.hasPrefix("/Applications/") || p.hasPrefix(NSHomeDirectory() + "/Applications/") else { return }
+        checking = true; lastCheck = Date()
+        DispatchQueue.global(qos: .utility).async {
+            let r = Result { try Updater.fetch() }
+            DispatchQueue.main.async {
+                self.checking = false
+                switch r {
+                case .success(let s?): self.staged = s; if byHand { self.warn("גרסה \(s.0) ירדה. היא תותקן לבד כשהחלון סגור.") }; self.updateTick()
+                case .success(nil): if byHand { self.warn("יש לך את הגרסה האחרונה (\(Updater.mine)).") }
+                case .failure(let e): if byHand { self.warn("לא ניתן לבדוק עדכונים: " + e.localizedDescription) }
+                }
+            }
+        }
+    }
+
     func refresh() {
         recs = Rec.all().filter { $0 != mic.current || $0 == live }
         if selected == nil || !recs.contains(where: { $0.id == selected }) { selected = recs.first?.id }
@@ -420,6 +449,7 @@ struct SettingsView: View {
             row("שפת השיחות") { Picker("", selection: $s.language) { Text("עברית").tag("he"); Text("שפה אחרת (זיהוי אוטומטי)").tag("auto") }.labelsHidden().frame(width: 230) }
             row("עצירה אוטומטית אם שכחתי") { Picker("", selection: $s.maxMinutes) { ForEach([15, 30, 60, 120, 180], id: \.self) { Text("\($0) דקות").tag($0) } }.labelsHidden().frame(width: 230) }
             Toggle("הפעל לבד כשהמחשב נדלק", isOn: $s.atLogin)
+            Toggle("עדכן את קשב לבד (גרסה \(Updater.mine))", isOn: $s.autoUpdate)
             title("מייל")
             Group {
                 row("שלח תמיד אל") { TextField("", text: $s.mailTo).frame(width: 260) }
@@ -497,6 +527,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined { AVCaptureDevice.requestAccess(for: .audio) { _ in } }
         }
         if !CommandLine.arguments.contains("--background") { show() }
+        if !testing {
+            remove(Paths.temp.appendingPathComponent("old.app"))
+            hub.windowOpen = { [weak self] in self?.win?.isVisible ?? false }
+            let t = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.hub.updateTick() }
+            RunLoop.main.add(t, forMode: .common)
+        }
         if ProcessInfo.processInfo.environment["KESHEV_TEST"] == "settings" { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.prefs() } }
     }
     // מעביר את עצמו לתיקיית היישומים, אחרת ההפעלה האוטומטית לא תעבוד
@@ -530,10 +566,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     func menuNeedsUpdate(_ m: NSMenu) {
         m.removeAllItems()
-        for (t, s) in [(hub.recording ? "עצור הקלטה" : "התחל הקלטה", #selector(toggle)), ("השיחות שלי", #selector(show)), ("הגדרות", #selector(prefs)), ("יציאה", #selector(quit))] {
+        for (t, s) in [(hub.recording ? "עצור הקלטה" : "התחל הקלטה", #selector(toggle)), ("השיחות שלי", #selector(show)), ("הגדרות", #selector(prefs)), ("בדוק אם יש עדכון", #selector(update)), ("יציאה", #selector(quit))] {
             let i = NSMenuItem(title: t, action: s, keyEquivalent: ""); i.target = self; m.addItem(i)
         }
     }
+    @objc func update() { hub.checkUpdate(true) }
     @objc func toggle() { hub.toggle() }
     @objc func prefs() { show(); hub.showSettings = true }
     @objc func quit() { if hub.recording && !ask("יש הקלטה פעילה", "לעצור, לשמור ולצאת?", yes: "צא") { return }; NSApp.terminate(nil) }

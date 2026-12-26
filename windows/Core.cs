@@ -40,6 +40,7 @@ namespace Keshev
         public string GmailUser = "", GmailPassEnc = "", MailTo = "";
         public bool RecordOnly = false, AutoMail = false, AttachAudio = true, StartWithWindows = true;
         public int MaxMinutes = 60;
+        public bool AutoUpdate = true;
 
         public static Settings Load()
         {
@@ -587,6 +588,47 @@ namespace Keshev
             }
             return sb.ToString().Trim();
         }
+    }
+
+    // ---------- עדכון עצמי מ-GitHub ----------
+    static class Updater
+    {
+        const string Site = "https://github.com/avieotok/keshev/releases/latest/download/";
+        public static string NewExe { get { return Path.Combine(Paths.Temp, "Keshev.new.exe"); } }
+        static string OldExe { get { return Path.Combine(Paths.Base, "Keshev.old.exe"); } }
+        public static Version Mine { get { return Assembly.GetExecutingAssembly().GetName().Version; } }
+        public static Version Of(string exe) { return AssemblyName.GetAssemblyName(exe).Version; }
+        static byte[] Get(string name)
+        {
+            var rq = (HttpWebRequest)WebRequest.Create(Site + name);
+            rq.UserAgent = "Keshev"; rq.Timeout = 60000; rq.CachePolicy = new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
+            if (rq.Proxy != null) rq.Proxy.Credentials = CredentialCache.DefaultCredentials;
+            using (var rs = rq.GetResponse()) using (var s = rs.GetResponseStream()) using (var m = new MemoryStream()) { s.CopyTo(m); return m.ToArray(); }
+        }
+        // מוריד ובודק גרסה חדשה. מחזיר null אם אין חדשה. לא נוגע עדיין בתוכנה המותקנת
+        public static string Fetch()
+        {
+            string ver = null, sha = null;
+            foreach (var l in Encoding.UTF8.GetString(Get("update.txt")).Split('\n'))
+            { if (l.StartsWith("version=")) ver = l.Substring(8).Trim(); if (l.StartsWith("windows=")) sha = l.Substring(8).Trim(); }
+            if (ver == null || sha == null || new Version(ver + ".0.0") <= Mine) return null;
+            var zip = Get("Keshev-Windows.zip");
+            using (var h = SHA256.Create())
+                if (BitConverter.ToString(h.ComputeHash(zip)).Replace("-", "").ToLowerInvariant() != sha) throw new InvalidDataException("קובץ העדכון לא תקין");
+            using (var z = new ZipArchive(new MemoryStream(zip), ZipArchiveMode.Read))
+            using (var i = z.GetEntry("Keshev.exe").Open()) using (var o = File.Create(NewExe)) i.CopyTo(o);
+            if (Of(NewExe) != new Version(ver + ".0.0")) throw new InvalidDataException("קובץ העדכון פגום");
+            return ver;
+        }
+        // מחליף את התוכנה. אם משהו נכשל, הגרסה הקודמת חוזרת למקומה
+        public static void Swap()
+        {
+            File.Delete(OldExe);
+            if (File.Exists(Paths.InstalledExe)) File.Move(Paths.InstalledExe, OldExe);
+            try { File.Move(NewExe, Paths.InstalledExe); }
+            catch (IOException) { if (File.Exists(OldExe)) File.Move(OldExe, Paths.InstalledExe); throw; }
+        }
+        public static void Clean() { try { File.Delete(OldExe); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
     }
 
     // ---------- מייל ----------

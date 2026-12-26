@@ -1,5 +1,6 @@
 import AVFoundation
 import AudioToolbox
+import CryptoKit
 import Foundation
 import Security
 
@@ -31,6 +32,8 @@ struct Settings: Codable, Equatable {
     var hasPass = false, attachAudio = true, autoMail = false, atLogin = true
     var recordOnly: Bool?   // רשות, כדי שהגדרות מגרסה קודמת ימשיכו להיטען
     var onlyRecord: Bool { get { recordOnly ?? false } set { recordOnly = newValue } }
+    var noUpdate: Bool?
+    var autoUpdate: Bool { get { !(noUpdate ?? false) } set { noUpdate = !newValue } }
     var gmailReady: Bool { gmail != "" && hasPass }
     static func load() -> Settings {
         guard let d = try? Data(contentsOf: Paths.settings), let s = try? JSONDecoder().decode(Settings.self, from: d) else { return Settings() }
@@ -287,6 +290,43 @@ final class Model: NSObject, URLSessionDownloadDelegate {
         resume = e.userInfo[NSURLSessionDownloadTaskResumeData] as? Data; fails += 1
         if fails > 5 { end(Oops("אין חיבור לאתר ההורדה. בדוק את האינטרנט ולחץ שוב, ההורדה תמשיך מאותו מקום.")); return }
         DispatchQueue.global().asyncAfter(deadline: .now() + 3) { self.go() }
+    }
+}
+
+// ---------- עדכון עצמי מ-GitHub ----------
+enum Updater {
+    static let site = "https://github.com/avieotok/keshev/releases/latest/download/"
+    static var mine: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0" }
+    static func newer(_ a: String, than b: String) -> Bool { a.compare(b, options: .numeric) == .orderedDescending }
+    static func get(_ name: String) throws -> Data {
+        var rq = URLRequest(url: URL(string: site + name)!, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 60); rq.setValue("Keshev", forHTTPHeaderField: "User-Agent")
+        var out: Result<Data, Error> = .failure(Oops("אין תשובה")); let sem = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: rq) { d, r, e in
+            if let d = d, (r as? HTTPURLResponse)?.statusCode == 200 { out = .success(d) } else { out = .failure(e ?? Oops("הקובץ \(name) לא נמצא")) }
+            sem.signal()
+        }.resume(); sem.wait(); return try out.get()
+    }
+    // מוריד ובודק גרסה חדשה. מחזיר nil אם אין חדשה. לא נוגע עדיין באפליקציה המותקנת
+    static func fetch() throws -> (String, URL)? {
+        var kv: [String: String] = [:]
+        for l in String(decoding: try get("update.txt"), as: UTF8.self).split(separator: "\n") { let p = l.split(separator: "=", maxSplits: 1); if p.count == 2 { kv[String(p[0])] = p[1].trimmingCharacters(in: .whitespaces) } }
+        guard let v = kv["version"], let sha = kv["mac"], newer(v, than: mine) else { return nil }
+        let zip = try get("Keshev-Mac.zip")
+        guard SHA256.hash(data: zip).map({ String(format: "%02x", $0) }).joined() == sha else { throw Oops("קובץ העדכון לא תקין") }
+        let z = Paths.temp.appendingPathComponent("update.zip"), dir = Paths.temp.appendingPathComponent("update"); remove(z); remove(dir); defer { remove(z) }
+        try zip.write(to: z)
+        guard try Engine.exec("/usr/bin/ditto", ["-x", "-k", z.path, dir.path]).0 == 0 else { throw Oops("קובץ העדכון לא נפתח") }
+        let app = dir.appendingPathComponent("Keshev.app")
+        let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
+        guard info?["CFBundleIdentifier"] as? String == "il.avidan.keshev", info?["CFBundleShortVersionString"] as? String == v,
+              try Engine.exec("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path]).0 == 0 else { throw Oops("קובץ העדכון פגום") }
+        return (v, app)
+    }
+    // מחליף את האפליקציה. אם משהו נכשל, הגרסה הקודמת חוזרת למקומה
+    static func swap(_ new: URL) throws {
+        let fm = FileManager.default, cur = Bundle.main.bundleURL, old = Paths.temp.appendingPathComponent("old.app"); remove(old)
+        try fm.moveItem(at: cur, to: old)
+        do { try fm.moveItem(at: new, to: cur) } catch { try? fm.moveItem(at: old, to: cur); throw error }
     }
 }
 

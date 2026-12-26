@@ -17,16 +17,25 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("קשב")]
 [assembly: AssemblyCompany("אבידן קוטאי")]
 [assembly: AssemblyDescription("הקלטה, תמלול ושליחה במייל")]
-[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
 
 namespace Keshev
 {
     static class Program
     {
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+        public static bool Relaunch;
         [STAThread]
         static void Main(string[] args)
         {
+            // אם מותקנת כבר גרסה חדשה יותר, מפעילים אותה ולא את הקובץ הישן משולחן העבודה
+            try
+            {
+                if (!string.Equals(Application.ExecutablePath, Paths.InstalledExe, StringComparison.OrdinalIgnoreCase) && File.Exists(Paths.InstalledExe) && Updater.Of(Paths.InstalledExe) > Updater.Mine)
+                { Process.Start(Paths.InstalledExe, string.Join(" ", args)); return; }
+            }
+            catch (BadImageFormatException) { }
+            catch (IOException) { }
             bool background = Array.IndexOf(args, "--background") >= 0;
             bool first;
             using (var mutex = new Mutex(true, "Local\\Keshev_single", out first))
@@ -44,6 +53,7 @@ namespace Keshev
                 GC.KeepAlive(hub);
                 GC.KeepAlive(mutex);
             }
+            if (Relaunch) Process.Start(Paths.InstalledExe, "--background"); // אחרי ששחררנו את המקום לגרסה החדשה
         }
     }
 
@@ -79,6 +89,7 @@ namespace Keshev
             menu.Items.Add(miRec);
             menu.Items.Add("השיחות שלי", null, (s, e) => ShowWindow());
             menu.Items.Add("הגדרות", null, (s, e) => { ShowWindow(); win.OpenSettings(); });
+            menu.Items.Add("בדוק אם יש עדכון", null, (s, e) => CheckUpdate(true));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("יציאה", null, (s, e) => Quit());
             tray.ContextMenuStrip = menu; tray.Icon = idle; tray.Text = "קשב - מוכן"; tray.Visible = true;
@@ -97,9 +108,48 @@ namespace Keshev
                 try { Engine.Unpack(); } catch (Exception e) { SetupError = "לא ניתן להתקין את מנוע התמלול: " + e.Message; }
                 Post(() => { foreach (var r in Rec.All()) if (!r.HasText && !r.Only) Enqueue(r, Set.Language); Raise(); });
             }) { IsBackground = true }.Start();
+            Updater.Clean();
+            upTick.Tick += (s, e) => UpdateTick(); upTick.Start();
             if (!background) ShowWindow();
             if (bad != "") Notify("קיצור מקשים תפוס", bad + "\nבחר קיצור אחר בהגדרות.", true);
         }
+
+        // ---- עדכון עצמי: מוריד ברקע, ומחליף רק כשלא מקליטים, לא מתמללים והחלון סגור ----
+        readonly System.Windows.Forms.Timer upTick = new System.Windows.Forms.Timer { Interval = 20000 };
+        string staged; bool checking; DateTime lastCheck = DateTime.MinValue;
+        void UpdateTick()
+        {
+            if (staged != null)
+            {
+                if (Mic.Active || Live != null || liveBusy || worker || downloading || mailing > 0 || exiting || (win != null && win.Visible)) return;
+                var v = staged; staged = null;
+                try { Updater.Swap(); }
+                catch (Exception e)
+                {
+                    if (!(e is IOException) && !(e is UnauthorizedAccessException)) throw;
+                    Set.AutoUpdate = false; Set.Save(); Notify("יש גרסה חדשה", "גרסה " + v + " לא הותקנה לבד. הורד אותה מהדף avieotok.github.io/keshev", true); return;
+                }
+                Program.Relaunch = true; exiting = true; UnbindKeys(); tray.Visible = false; Application.Exit();
+            }
+            else if (Set.AutoUpdate && (DateTime.UtcNow - lastCheck).TotalHours > 6) CheckUpdate(false);
+        }
+        void CheckUpdate(bool byHand)
+        {
+            if (checking || staged != null) { if (byHand) Notify("קשב", "העדכון כבר ירד. הוא יותקן כשהחלון סגור.", false); return; }
+            checking = true; lastCheck = DateTime.UtcNow;
+            new Thread(() =>
+            {
+                string v = null, err = null;
+                try { v = Updater.Fetch(); } catch (Exception e) { err = e.Message; }
+                Post(() =>
+                {
+                    checking = false; staged = v;
+                    if (byHand) Notify("קשב", err != null ? "לא ניתן לבדוק עדכונים: " + err : v == null ? "יש לך את הגרסה האחרונה (" + Updater.Mine.ToString(2) + ")." : "גרסה " + v + " ירדה. היא תותקן לבד כשהחלון סגור.", err != null);
+                    if (v != null) UpdateTick();
+                });
+            }) { IsBackground = true }.Start();
+        }
+        int mailing;
 
         public void Post(Action a) { try { BeginInvoke(a); } catch (InvalidOperationException) { } }
         void Raise() { if (Changed != null) Changed(); }
@@ -273,7 +323,7 @@ namespace Keshev
 
         public void Send(Rec r, string to, Action<string> done)
         {
-            var s = Set;
+            var s = Set; mailing++;
             new Thread(() =>
             {
                 string err = null;
@@ -285,7 +335,7 @@ namespace Keshev
                         : "המייל לא נשלח: " + e.Message + (e.InnerException != null ? " " + e.InnerException.Message : "");
                 }
                 catch (Exception e) { err = "המייל לא נשלח: " + e.Message; }
-                Post(() => { if (done != null) done(err); else if (err != null) Notify("המייל לא נשלח", err, true); });
+                Post(() => { mailing--; if (done != null) done(err); else if (err != null) Notify("המייל לא נשלח", err, true); });
             }) { IsBackground = true }.Start();
         }
 
@@ -802,6 +852,7 @@ namespace Keshev
             var max = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }; var mins = new[] { 15, 30, 60, 120, 180 };
             foreach (var m in mins) max.Items.Add(m + " דקות"); max.SelectedIndex = Math.Max(0, Array.IndexOf(mins, s.MaxMinutes)); Row("עצירה אוטומטית אם שכחתי", max);
             var auto = Check("הפעל לבד כשהמחשב נדלק", s.StartWithWindows);
+            var upd = Check("עדכן את קשב לבד (גרסה " + Updater.Mine.ToString(2) + ")", s.AutoUpdate);
             Title("מייל");
             var to = Row("שלח תמיד אל", new TextBox { Text = s.MailTo, RightToLeft = RightToLeft.No });
             var attach = Check("צרף גם את קובץ הקול", s.AttachAudio);
@@ -819,7 +870,7 @@ namespace Keshev
                 if (k1.Mods == k2.Mods && k1.Key == k2.Key) { Ui.Error(this, "שני הקיצורים זהים. בחר קיצור שונה לכל פעולה."); return; }
                 if (am.Checked && (mt == "" || g == "" || p == "")) { Ui.Error(this, "לשליחה אוטומטית צריך למלא כתובת לשליחה, Gmail וסיסמת אפליקציה."); return; }
                 s.RecMods = k1.Mods; s.RecKey = k1.Key; s.OpenMods = k2.Mods; s.OpenKey = k2.Key;
-                s.Language = lang.SelectedIndex == 1 ? "auto" : "he"; s.MaxMinutes = mins[max.SelectedIndex]; s.StartWithWindows = auto.Checked;
+                s.Language = lang.SelectedIndex == 1 ? "auto" : "he"; s.MaxMinutes = mins[max.SelectedIndex]; s.StartWithWindows = auto.Checked; s.AutoUpdate = upd.Checked;
                 s.MailTo = mt; s.AttachAudio = attach.Checked; s.GmailUser = g; if (p != s.GmailPass) s.GmailPass = p; s.AutoMail = am.Checked;
                 s.Save(); Close();
             }); ok.Location = new Point(Ui.S(W - 20 - 130), Ui.S(y));

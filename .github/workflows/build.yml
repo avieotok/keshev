@@ -40,6 +40,13 @@ jobs:
           for i in 1 2 3 4 5; do afplay out/he.wav; done; screencapture -x out/live1.png; for i in 1 2 3 4 5 6; do afplay out/he.wav; done; screencapture -x out/live2.png
           osascript -e 'tell application "System Events" to key code 15 using {control down, shift down}'; sleep 100; screencapture -x out/live3.png; cat ~/Library/Application\ Support/Keshev/recordings/*.txt > out/live.txt
           ls -la ~/Library/Application\ Support/Keshev/recordings | tee -a out/app.txt; pgrep -l Keshev | tee -a out/app.txt
+      - name: self update
+        timeout-minutes: 4
+        run: |
+          pkill Keshev || true; codesign -d -r- mac/build/Keshev.app; ditto mac/build/Keshev.app /Applications/Keshev.app; P=/Applications/Keshev.app/Contents/Info.plist
+          plutil -replace CFBundleShortVersionString -string 1.0 $P; codesign -f -s - -i il.avidan.keshev -r='designated => identifier "il.avidan.keshev"' /Applications/Keshev.app
+          open -g /Applications/Keshev.app --args --background; OLD=$(sleep 4; pgrep -x Keshev); for i in $(seq 30); do sleep 5; V=$(plutil -extract CFBundleShortVersionString raw $P); [ "$V" != 1.0 ] && break; done
+          sleep 6; NEW=$(pgrep -x Keshev); echo "updated to $V, pid $OLD -> $NEW" | tee out/update.txt; [ "$V" != 1.0 ] && [ -n "$NEW" ] && [ "$OLD" != "$NEW" ]; codesign --verify --deep /Applications/Keshev.app; pkill Keshev || true
       - run: cd mac/build && ditto -c -k --keepParent Keshev.app ../../out/Keshev-Mac.zip
       - uses: actions/upload-artifact@v4
         if: always()
@@ -83,6 +90,19 @@ jobs:
           Copy-Item m\he.wav "$d\recordings\2026-12-26_19-00-00.wav"; New-Item "$d\recordings\2026-12-26_19-00-00.only" | Out-Null
           Start-Process out\Keshev.exe; Start-Sleep 8; Shot win3
           Get-Process Keshev | Out-String | Tee-Object out\winapp.txt; Stop-Process -Name Keshev -Force
+      - name: self update
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          Stop-Process -Name Keshev -Force -ErrorAction SilentlyContinue; Start-Sleep 1; mkdir old | Out-Null
+          (Get-Content windows\App.cs -Raw -Encoding utf8) -replace 'AssemblyVersion\("[0-9.]+"\)','AssemblyVersion("1.0.0.0")' | Set-Content old\App.cs -Encoding utf8
+          $csc = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -find '**\Roslyn\csc.exe' | Select-Object -First 1
+          $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"; $r = 'System.dll','System.Core.dll','System.Windows.Forms.dll','System.Drawing.dll','System.Security.dll','System.IO.Compression.dll' | % { "/r:$fw\$_" }
+          & $csc /nologo /noconfig /nostdlib /r:$fw\mscorlib.dll $r /target:winexe /platform:x64 /codepage:65001 /resource:windows\engine.zip,engine.zip /out:old\Keshev.exe windows\Core.cs old\App.cs; if ($LASTEXITCODE) { exit 1 }
+          $e = "$env:LOCALAPPDATA\Keshev\Keshev.exe"; Copy-Item old\Keshev.exe $e -Force; $p = (Start-Process $e '--background' -PassThru).Id
+          for ($i=0; $i -lt 30; $i++) { Start-Sleep 5; $v = (Get-Item $e -ErrorAction SilentlyContinue).VersionInfo.FileVersion; if ($v -and $v -ne '1.0.0.0') { break } }
+          Start-Sleep 6; $n = (Get-Process Keshev -ErrorAction SilentlyContinue).Id; "updated to $v, pid $p -> $n" | Tee-Object out\update.txt
+          if ($v -eq '1.0.0.0' -or -not $n -or $n -eq $p) { exit 1 }; Stop-Process -Name Keshev -Force
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: win, path: out }
@@ -95,9 +115,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { path: r }
       - run: |
+          V=$(grep -o 'ShortVersionString</key><string>[0-9.]*' mac/Info.plist | grep -o '[0-9.]*$'); grep -q "AssemblyVersion(\"$V.0.0\")" windows/App.cs || { echo "versions differ"; exit 1; }
           (cd r/win && cp ../../windows/instructions.txt "הוראות.txt" && zip -q ../../Keshev-Windows.zip Keshev.exe "הוראות.txt"); mv r/mac/Keshev-Mac.zip .
-          gh release view v1.3 >/dev/null 2>&1 || gh release create v1.3 --target "$GITHUB_SHA" -t "קשב 1.3" -n "הורדה והוראות: https://avieotok.github.io/keshev/"
-          gh release upload v1.3 Keshev-Windows.zip Keshev-Mac.zip --clobber
+          printf 'version=%s\nmac=%s\nwindows=%s\n' "$V" "$(sha256sum Keshev-Mac.zip | cut -d' ' -f1)" "$(sha256sum Keshev-Windows.zip | cut -d' ' -f1)" > update.txt
+          # טיוטה עד שכל הקבצים עלו, כדי שאף מחשב לא יקבל עדכון חלקי
+          gh release view "v$V" >/dev/null 2>&1 || gh release create "v$V" --draft --target "$GITHUB_SHA" -t "קשב $V" -n "הורדה והוראות: https://avieotok.github.io/keshev/"
+          gh release upload "v$V" Keshev-Windows.zip Keshev-Mac.zip update.txt --clobber
+          gh release edit "v$V" --draft=false --latest
   results:
     needs: [mac, windows]
     if: always()

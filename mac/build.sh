@@ -18,5 +18,7 @@ for T in whisper-cli whisper-quantize; do lipo -create "$B/arm64/bin/$T" "$B/x86
 cp vad.bin LICENSE-whisper.txt "$APP/Resources/engine/"; cp Info.plist "$APP/"
 mkdir "$B/Keshev.iconset"; for S in 16 32 128 256 512; do sips -z $S $S icon.png --out "$B/Keshev.iconset/icon_${S}x$S.png" >/dev/null; D=$((S*2)); sips -z $D $D icon.png --out "$B/Keshev.iconset/icon_${S}x$S@2x.png" >/dev/null; done
 iconutil -c icns "$B/Keshev.iconset" -o "$APP/Resources/Keshev.icns"
-for T in "$APP/Resources/engine/whisper-cli" "$APP/Resources/engine/whisper-quantize" "$B/Keshev.app"; do codesign -f -s - "$T"; done
+for T in "$APP/Resources/engine/whisper-cli" "$APP/Resources/engine/whisper-quantize"; do codesign -f -s - "$T"; done
+# זהות קבועה בין גרסאות, כדי שהמק לא יבקש שוב אישור מיקרופון אחרי כל עדכון
+codesign -f -s - -i il.avidan.keshev -r='designated => identifier "il.avidan.keshev"' "$B/Keshev.app"
 codesign --verify --deep --strict "$B/Keshev.app"; lipo -info "$APP/MacOS/Keshev"; otool -L "$APP/Resources/engine/whisper-cli"; du -sh "$B/Keshev.app"
