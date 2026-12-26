@@ -53,10 +53,11 @@ jobs:
       - name: self update
         timeout-minutes: 4
         run: |
+          rm -f ~/Library/Application\ Support/Keshev/recordings/*; pkill whisper-cli || true
           pkill Keshev || true; codesign -d -r- mac/build/Keshev.app; ditto mac/build/Keshev.app /Applications/Keshev.app; P=/Applications/Keshev.app/Contents/Info.plist
           plutil -replace CFBundleShortVersionString -string 1.0 $P; codesign -f -s - -i il.avidan.keshev -r='designated => identifier "il.avidan.keshev"' /Applications/Keshev.app
           open -g /Applications/Keshev.app --args --background; OLD=$(sleep 4; pgrep -x Keshev); for i in $(seq 30); do sleep 5; V=$(plutil -extract CFBundleShortVersionString raw $P); [ "$V" != 1.0 ] && break; done
-          sleep 6; NEW=$(pgrep -x Keshev); echo "updated to $V, pid $OLD -> $NEW" | tee out/update.txt; [ "$V" != 1.0 ] && [ -n "$NEW" ] && [ "$OLD" != "$NEW" ]; codesign --verify --deep /Applications/Keshev.app; pkill Keshev || true
+          sleep 6; NEW=$(pgrep -x Keshev); echo "updated to $V, pid $OLD -> $NEW" | tee out/update.txt; if [ "$V" = 1.0 ] || [ -z "$NEW" ] || [ "$OLD" = "$NEW" ]; then exit 1; fi; codesign --verify --deep /Applications/Keshev.app; pkill Keshev || true
       - run: cd mac/build && ditto -c -k --keepParent Keshev.app ../../out/Keshev-Mac.zip
       - uses: actions/upload-artifact@v4
         if: always()
