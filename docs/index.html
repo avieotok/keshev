@@ -1,0 +1,19 @@
+<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>קשב - הקלטה ותמלול שיחות</title>
+<meta name="description" content="הקלטת שיחות, תמלול ושליחה במייל, ל-Mac ול-Windows"><link rel="icon" href="icon.png">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;600;800&display=swap" rel="stylesheet">
+<style>*{box-sizing:border-box}body{margin:0;font:17px/1.55 Rubik,Arial,sans-serif;color:#162d38;background:#e8f6f8}
+header{background:linear-gradient(120deg,#004e64,#00798c 70%);color:#fff;padding:30px 20px 34px}.in{max-width:1080px;margin:auto}.hero{display:grid;grid-template-columns:1fr 1fr;gap:30px;align-items:center}
+h1{font-size:50px;line-height:1;margin:0;font-weight:800;display:flex;gap:16px;align-items:center}h1 img{width:72px}header p{font-size:20px;margin:14px 0 20px}
+.shot{width:100%;display:block;border-radius:12px;box-shadow:0 14px 34px #0026}.go{display:flex;gap:12px;flex-wrap:wrap}.go a{flex:1 1 190px;text-align:center;text-decoration:none;font-weight:800;font-size:19px;padding:14px;border-radius:13px;background:#ffc83c;color:#004e64}
+.go a:last-child{background:#e84855;color:#fff}.go a:focus-visible,summary:focus-visible{outline:3px solid #fff;outline-offset:2px}
+main{padding:26px 20px}.two{display:grid;grid-template-columns:1fr 1fr;gap:18px}section{background:#fff;border-radius:16px;padding:18px 22px}h2{margin:0 0 8px;color:#00798c;font-size:23px}ol{margin:0;padding-inline-start:22px}li{margin:6px 0}
+kbd{font:600 15px Rubik,Arial;background:#ffc83c;border-radius:6px;padding:2px 8px;white-space:nowrap;direction:ltr;display:inline-block}.use{margin-top:18px;background:#fff3cd}.use p{margin:5px 0}footer{text-align:center;padding:4px 20px 26px;color:#4a6470}
+@media(max-width:760px){.hero,.two{grid-template-columns:1fr}h1{font-size:42px}}</style></head><body>
+<header><div class="in hero"><div><h1><img src="icon.png" alt="">קשב</h1><p>מקליט את השיחה בלחיצת מקש, מתמלל אותה לעברית במחשב שלך, ושולח במייל.</p>
+<div class="go"><a href="https://github.com/avieotok/keshev/releases/latest/download/Keshev-Windows.zip">הורדה ל-Windows</a><a href="https://github.com/avieotok/keshev/releases/latest/download/Keshev-Mac.zip">הורדה ל-Mac</a></div></div>
+<img class="shot" id="shot" src="windows.jpg" alt="חלון השיחות של קשב, עם תמלול לדוגמה"></div></header>
+<main class="in"><div class="two"><section><h2>התקנה ב-Windows</h2><ol><li>פתח את הזיפ וגרור את Keshev.exe לשולחן העבודה.</li><li>לחץ עליו פעמיים. באזהרה הכחולה: "מידע נוסף" ואז "הפעל בכל זאת".</li><li>לחץ "הורד עכשיו" וחכה לסיום (1.6 ג'יגה, פעם אחת).</li></ol></section>
+<section><h2>התקנה ב-Mac</h2><ol><li>פתח את הזיפ ולחץ פעמיים על Keshev. המק יחסום, לחץ "סיום".</li><li>הגדרות מערכת, "פרטיות ואבטחה", גלול למטה ולחץ "פתח בכל זאת".</li><li>לחץ "התקן", אשר מיקרופון, ואז "הורד עכשיו" (1.6 ג'יגה, פעם אחת).</li></ol></section></div>
+<section class="use"><h2>איך משתמשים</h2><p><kbd>Shift+F10</kbd> מתחיל להקליט, ולחיצה נוספת עוצרת. התמלול מתחיל לבד.</p><p><kbd>Shift+F11</kbd> פותח את השיחות. סוגרים את החלון, והאפליקציה ממשיכה ברקע.</p><p>ב-Mac אפשר גם <kbd>Ctrl+Shift+R</kbd> להקלטה ו-<kbd>Ctrl+Shift+E</kbd> לשיחות. במק נייד, למקשי F צריך להחזיק גם <kbd>fn</kbd>.</p><p>אייקון צהוב: מוכן. אייקון אדום: מקליט. הקלט רק שיחות שאתה משתתף בהן.</p></section></main>
+<footer>פותח ע"י אבידן קוטאי. ההקלטות נשמרות רק במחשב שלך, לא באתר הזה.</footer>
+<script>if(/Mac/.test(navigator.userAgent))document.getElementById('shot').src='mac.jpg'</script></body></html>

@@ -420,6 +420,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined { AVCaptureDevice.requestAccess(for: .audio) { _ in } }
         }
         if !CommandLine.arguments.contains("--background") { show() }
+        if ProcessInfo.processInfo.environment["KESHEV_TEST"] == "settings" { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.prefs() } }
     }
     // מעביר את עצמו לתיקיית היישומים, אחרת ההפעלה האוטומטית לא תעבוד
     func installSelf() -> Bool {
