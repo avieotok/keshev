@@ -3,7 +3,7 @@
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>il.avidan.keshev</string><key>CFBundleName</key><string>Keshev</string><key>CFBundleDisplayName</key><string>Keshev</string>
 <key>CFBundleExecutable</key><string>Keshev</string><key>CFBundleIconFile</key><string>Keshev</string><key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.0</string><key>CFBundleVersion</key><string>1</string><key>CFBundleDevelopmentRegion</key><string>he</string>
+<key>CFBundleShortVersionString</key><string>1.1</string><key>CFBundleVersion</key><string>2</string><key>CFBundleDevelopmentRegion</key><string>he</string>
 <key>LSMinimumSystemVersion</key><string>12.0</string><key>LSUIElement</key><true/><key>NSHighResolutionCapable</key><true/>
 <key>NSHumanReadableCopyright</key><string>אבידן קוטאי</string>
 <key>NSMicrophoneUsageDescription</key><string>קשב מקליט את השיחה רק כשאתה לוחץ על קיצור המקשים.</string>

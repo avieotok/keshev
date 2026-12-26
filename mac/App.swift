@@ -75,7 +75,8 @@ final class Hub: ObservableObject {
         if let e = err { warn(e) }
         guard let r = r else { return }
         if r.length < 1 { r.delete(); refresh(); return } // לחיצה כפולה בטעות
-        refresh(); selected = r.id; enqueue(r, set.language)
+        if set.onlyRecord { r.setOnly(true) }
+        refresh(); selected = r.id; if !set.onlyRecord { enqueue(r, set.language) }
     }
     func warn(_ t: String) {
         notice = t; icon()
@@ -86,7 +87,11 @@ final class Hub: ObservableObject {
     // ---- תור תמלול ----
     func enqueue(_ r: Rec, _ lang: String) {
         if busyID == r.id || waiting.contains(where: { $0.0 == r }) { return }
-        failed[r.id] = nil; waiting.append((r, lang)); pump()
+        failed[r.id] = nil; r.setOnly(false); waiting.append((r, lang)); pump()
+    }
+    func setOnly(_ v: Bool) {
+        set.onlyRecord = v; set.save()
+        if v { waiting.forEach { $0.0.setOnly(true) }; waiting = [] }
     }
     func pump() {
         guard busyID == nil, let i = waiting.firstIndex(where: { Model.of($0.1).ready }) else { return }
@@ -111,11 +116,11 @@ final class Hub: ObservableObject {
         if busyID == r.id { return ("מתמלל... \(busyPercent)%", .violet) }
         if waiting.contains(where: { $0.0 == r }) { return ("ממתין לתמלול", .violet) }
         if failed[r.id] != nil { return ("התמלול נכשל", .coral) }
-        return r.hasText ? ("תומלל", .mint) : ("לא תומלל", .soft)
+        return r.hasText ? ("תומלל", .mint) : (r.only ? "הקלטה בלבד" : "לא תומלל", .soft)
     }
     var wanted: Model? {
         if let d = downloading { return d }
-        if !Model.of(set.language).ready { return Model.of(set.language) }
+        if !set.onlyRecord && !Model.of(set.language).ready { return Model.of(set.language) }
         return waiting.contains { !Model.of($0.1).ready } ? waiting.map { Model.of($0.1) }.first { !$0.ready } : nil
     }
     func download(_ m: Model) {
@@ -153,10 +158,10 @@ final class Hub: ObservableObject {
         if let sv = NSSharingService(named: .composeEmail), sv.canPerform(withItems: items) {
             sv.recipients = [to]; sv.subject = Mailer.subject(r); sv.perform(withItems: items); info = "נפתחה טיוטת מייל. לחץ שם על שלח."
         } else {
-            copyText(Mailer.body(r))
+            if r.hasText { copyText(Mailer.body(r)) } else { NSWorkspace.shared.activateFileViewerSelecting([r.wav]) }
             var c = URLComponents(); c.scheme = "mailto"; c.path = to; c.queryItems = [URLQueryItem(name: "subject", value: Mailer.subject(r))]
             if let u = c.url { NSWorkspace.shared.open(u) }
-            info = "נפתח מייל חדש. לחץ בתוכו ⌘V כדי להדביק את התמלול."
+            info = r.hasText ? "נפתח מייל חדש. לחץ בתוכו ⌘V כדי להדביק את התמלול." : "נפתח מייל חדש. גרור אליו את קובץ ההקלטה המסומן."
         }
     }
     func delete(_ r: Rec) {
@@ -255,6 +260,7 @@ struct MainView: View {
                     }
                 }
             }
+            Toggle("הקלטה בלבד, בלי תמלול", isOn: Binding(get: { hub.set.onlyRecord }, set: { hub.setOnly($0) })).font(.system(size: 14, weight: .bold)).padding(.vertical, 3)
             HStack { Pill(t: "הגדרות", c: .deep) { save(); hub.showSettings = true }; Pill(t: "תיקיית הקבצים", c: .soft) { NSWorkspace.shared.open(Paths.recordings) } }
         }.padding(9).frame(width: 285).background(Color.pale)
     }
@@ -267,15 +273,15 @@ struct MainView: View {
             HStack { Text("עם מי דיברתי:").font(.system(size: 14, weight: .bold)); TextField("", text: $name).textFieldStyle(.roundedBorder).font(.system(size: 15)).onChange(of: name) { _ in save() } }
             HStack(spacing: 6) {
                 Pill(t: "נתח עם Claude", c: .violet) { save(); hub.analyze(r) }.disabled(!has)
-                Pill(t: "שלח במייל", c: .teal2) { save(); mailTo = hub.set.mailTo; mailBad = false; askMail = true }.disabled(!has || hub.sending)
+                Pill(t: "שלח במייל", c: .teal2) { save(); mailTo = hub.set.mailTo; mailBad = false; askMail = true }.disabled(hub.sending)
                 Pill(t: hub.playing ? "עצור" : "השמע", c: .mint) { hub.play(r) }.disabled(hub.recording)
                 Pill(t: "העתק", c: .deep) { save(); copyText(Mailer.body(r)); hub.info = "הטקסט הועתק." }.disabled(!has)
-                Pill(t: "תמלל שוב", c: .soft) { again(r) }.disabled(busy)
+                Pill(t: has ? "תמלל שוב" : "תמלל", c: .soft) { again(r) }.disabled(busy)
                 Pill(t: "מחק", c: .coral) { hub.delete(r) }.disabled(busy)
             }
             TextEditor(text: $text).font(.system(size: 16)).disabled(!has || busy).padding(5).overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.soft.opacity(0.4)))
                 .onChange(of: text) { _ in save() }
-            Text(hub.failed[r.id] ?? (hub.info != "" ? hub.info : busy ? "מתמלל עכשיו. אפשר להמשיך לעבוד כרגיל." : has ? "" : "התמלול יתחיל לבד כשיגיע התור.")).font(.system(size: 13)).foregroundColor(.soft).lineLimit(2)
+            Text(hub.failed[r.id] ?? (hub.info != "" ? hub.info : busy ? "מתמלל עכשיו. אפשר להמשיך לעבוד כרגיל." : has ? "" : r.only ? "הקלטה בלבד. אם תרצה תמלול, לחץ על תמלל." : "התמלול יתחיל לבד כשיגיע התור.")).font(.system(size: 13)).foregroundColor(.soft).lineLimit(2)
         }.padding(14).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     var mailSheet: some View {
@@ -413,7 +419,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         hub.icon = { [weak self] in self?.icon() }; icon()
         Keys.act = { [weak self] id in id == 1 ? self?.hub.toggle() : self?.show() }
         Keys.bind(hub); hub.set.save(); if !testing { Login.apply(hub.set.atLogin) }
-        hub.refresh(); for r in hub.recs where !r.hasText { hub.enqueue(r, hub.set.language) }
+        hub.refresh(); for r in hub.recs where !r.hasText && !r.only { hub.enqueue(r, hub.set.language) }
         UNUserNotificationCenter.current().delegate = self
         if !testing {
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in }

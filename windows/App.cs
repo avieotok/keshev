@@ -17,7 +17,7 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("קשב")]
 [assembly: AssemblyCompany("אבידן קוטאי")]
 [assembly: AssemblyDescription("הקלטה, תמלול ושליחה במייל")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 namespace Keshev
 {
@@ -93,7 +93,7 @@ namespace Keshev
             new Thread(() =>
             {
                 try { Engine.Unpack(); } catch (Exception e) { SetupError = "לא ניתן להתקין את מנוע התמלול: " + e.Message; }
-                Post(() => { foreach (var r in Rec.All()) if (!r.HasText) Enqueue(r, Set.Language); Raise(); });
+                Post(() => { foreach (var r in Rec.All()) if (!r.HasText && !r.Only) Enqueue(r, Set.Language); Raise(); });
             }) { IsBackground = true }.Start();
             if (!background) ShowWindow();
             if (bad != "") Notify("קיצור מקשים תפוס", bad + "\nבחר קיצור אחר בהגדרות.", true);
@@ -165,6 +165,7 @@ namespace Keshev
             if (File.Exists(r.Wav))
             {
                 if (r.Length.TotalSeconds < 1) r.Delete(); // לחיצה כפולה בטעות
+                else if (Set.RecordOnly) r.Only = true;
                 else Enqueue(r, Set.Language);
             }
             Raise();
@@ -185,9 +186,15 @@ namespace Keshev
         {
             foreach (var q in queue) if (q.Key.Id == r.Id) return;
             if (BusyId == r.Id) return;
-            Failed.Remove(r.Id);
+            Failed.Remove(r.Id); r.Only = false;
             queue.AddLast(new KeyValuePair<Rec, string>(r, lang));
             Pump(); Raise();
+        }
+        public void SetRecordOnly(bool v)
+        {
+            Set.RecordOnly = v; Set.Save();
+            if (v) { foreach (var q in queue) q.Key.Only = true; queue.Clear(); }
+            Raise();
         }
         public bool Waiting(string id) { foreach (var q in queue) if (q.Key.Id == id) return true; return false; }
         public bool AnyWaitingFor(Model m) { foreach (var q in queue) if (Model.For(q.Value) == m && !m.Ready) return true; return false; }
@@ -245,7 +252,7 @@ namespace Keshev
         public void Download(Model m)
         {
             if (downloading) return;
-            downloading = true; SetupStatus = "מתחבר..."; SetupPercent = 0; Raise();
+            downloading = true; Fetching = m; SetupStatus = "מתחבר..."; SetupPercent = 0; Raise();
             new Thread(() =>
             {
                 string err = null;
@@ -259,6 +266,7 @@ namespace Keshev
                 });
             }) { IsBackground = true }.Start();
         }
+        public Model Fetching;
         public string SetupStatus = ""; public int SetupPercent;
 
         void Quit()
@@ -451,7 +459,9 @@ namespace Keshev
             var foot = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = Ui.S(46), BackColor = Ui.Pale };
             foot.Controls.Add(new Pill("הגדרות", Ui.Deep, 105, (s, e) => OpenSettings()));
             foot.Controls.Add(new Pill("תיקיית הקבצים", Ui.Soft, 135, (s, e) => Ui.OpenUrl(Paths.Recordings)));
-            side.Controls.Add(list); side.Controls.Add(foot);
+            var only = new CheckBox { Text = "הקלטה בלבד, בלי תמלול", Checked = hub.Set.RecordOnly, Dock = DockStyle.Bottom, Height = Ui.S(34), Font = Ui.F(10.5f, true), ForeColor = Ui.Ink, BackColor = Ui.Pale, Padding = new Padding(0, 0, Ui.S(6), 0) };
+            only.CheckedChanged += (s, e) => hub.SetRecordOnly(only.Checked);
+            side.Controls.Add(list); side.Controls.Add(only); side.Controls.Add(foot);
 
             pane.Dock = DockStyle.Fill; pane.BackColor = Color.White; pane.Padding = new Padding(Ui.S(14), Ui.S(8), Ui.S(14), Ui.S(10));
             var top = new Panel { Dock = DockStyle.Top, Height = Ui.S(42), BackColor = Color.White };
@@ -513,10 +523,11 @@ namespace Keshev
             HeadText();
             // פס הכנה
             wanted = null;
-            if (!Model.Hebrew.Ready && hub.Set.Language == "he") wanted = Model.Hebrew;
-            else if (!Model.Any.Ready && hub.Set.Language == "auto") wanted = Model.Any;
-            else if (hub.Downloading || hub.AnyWaitingFor(Model.Any)) wanted = Model.Any.Ready ? Model.Hebrew : Model.Any;
-            if (wanted != null && wanted.Ready && !hub.Downloading) wanted = null;
+            var need = Model.For(hub.Set.Language);
+            if (hub.Downloading) wanted = hub.Fetching;
+            else if (!hub.Set.RecordOnly && !need.Ready) wanted = need;
+            else if (hub.AnyWaitingFor(Model.Hebrew)) wanted = Model.Hebrew;
+            else if (hub.AnyWaitingFor(Model.Any)) wanted = Model.Any;
             setup.Visible = wanted != null || hub.SetupError != "";
             if (hub.SetupError != "") { setupText.Text = hub.SetupError; btnSetup.Visible = setupBar.Visible = false; }
             else if (wanted != null)
@@ -552,7 +563,7 @@ namespace Keshev
             if (hub.BusyId == r.Id) return "מתמלל... " + Math.Max(0, hub.BusyPercent) + "%";
             if (hub.Waiting(r.Id)) return "ממתין לתמלול";
             if (hub.Failed.TryGetValue(r.Id, out err)) return "התמלול נכשל";
-            return r.HasText ? "תומלל" : "לא תומלל";
+            return r.HasText ? "תומלל" : r.Only ? "הקלטה בלבד" : "לא תומלל";
         }
         void DrawRow(object s, DrawItemEventArgs e)
         {
@@ -604,13 +615,14 @@ namespace Keshev
         {
             var r = Sel; bool has = r != null && r.HasText, busy = r != null && (hub.BusyId == r.Id || hub.Waiting(r.Id));
             btnPlay.Enabled = r != null && !hub.Mic.Active; btnPlay.Text = Player.Playing != null ? "עצור" : "השמע"; btnPlay.Invalidate();
-            btnClaude.Enabled = btnCopy.Enabled = has; btnMail.Enabled = has && !sending; btnAgain.Enabled = r != null && !busy; btnDelete.Enabled = r != null && !(r != null && hub.BusyId == r.Id);
+            btnClaude.Enabled = btnCopy.Enabled = has; btnMail.Enabled = r != null && !sending; btnAgain.Text = has ? "תמלל שוב" : "תמלל"; btnAgain.Invalidate(); btnAgain.Enabled = r != null && !busy; btnDelete.Enabled = r != null && !(r != null && hub.BusyId == r.Id);
             text.ReadOnly = !has || busy;
             string err;
             if (r != null && !has && info.Text == "") info.Text = "";
             if (r != null && hub.Failed.TryGetValue(r.Id, out err)) info.Text = err.Replace("\r\n", " ");
             else if (busy && !has) info.Text = hub.BusyId == r.Id ? "מתמלל עכשיו. אפשר להמשיך לעבוד כרגיל." : "התמלול יתחיל לבד כשיגיע התור.";
-            else if (info.Text.StartsWith("מתמלל") || info.Text.StartsWith("התמלול")) info.Text = "";
+            else if (r != null && !has && r.Only) { if (info.Text == "" || info.Text.StartsWith("התמלול")) info.Text = "הקלטה בלבד. אם תרצה תמלול, לחץ על תמלל."; }
+            else if (info.Text.StartsWith("הקלטה בלבד") || info.Text.StartsWith("מתמלל") || info.Text.StartsWith("התמלול")) info.Text = "";
         }
 
         void PlayOrStop()
@@ -673,9 +685,9 @@ namespace Keshev
             Cursor = Cursors.WaitCursor; bool ok;
             try { ok = Mailer.Outlook(r, hub.Set, to); } finally { Cursor = Cursors.Default; }
             if (ok) { info.Text = "נפתחה טיוטה ב-Outlook. לחץ שם על שלח."; return; }
-            Ui.Copy(Mailer.FullText(r));
+            if (r.HasText) Ui.Copy(Mailer.FullText(r)); else Process.Start("explorer.exe", "/select,\"" + r.Wav + "\"");
             Ui.OpenUrl("mailto:" + to + "?subject=" + Uri.EscapeDataString(Mailer.Subject(r)));
-            info.Text = "נפתח מייל חדש. לחץ בתוכו Ctrl+V כדי להדביק את התמלול.";
+            info.Text = r.HasText ? "נפתח מייל חדש. לחץ בתוכו Ctrl+V כדי להדביק את התמלול." : "נפתח מייל חדש. גרור אליו את קובץ ההקלטה המסומן.";
         }
         public void OpenSettings()
         {

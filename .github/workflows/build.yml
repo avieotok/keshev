@@ -29,6 +29,9 @@ jobs:
           (mac/build/Keshev.app/Contents/MacOS/Keshev > out/app.txt 2>&1 &) ; sleep 6; screencapture -x out/mac1.png
           osascript -e 'tell application "System Events" to key code 15 using {control down, shift down}' ; sleep 6; screencapture -x out/mac2.png
           osascript -e 'tell application "System Events" to key code 109 using {shift down}' ; sleep 6; screencapture -x out/mac3.png
+          pkill Keshev; sleep 1; S=~/Library/Application\ Support/Keshev/settings.json; python3 -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['recordOnly']=True; json.dump(d,open(p,'w'))" "$S"
+          (mac/build/Keshev.app/Contents/MacOS/Keshev >> out/app.txt 2>&1 &) ; sleep 5
+          osascript -e 'tell application "System Events" to key code 15 using {control down, shift down}'; sleep 6; osascript -e 'tell application "System Events" to key code 15 using {control down, shift down}'; sleep 5; screencapture -x out/mac5.png
           pkill Keshev; sleep 1; (KESHEV_TEST=settings mac/build/Keshev.app/Contents/MacOS/Keshev >> out/app.txt 2>&1 &) ; sleep 6; screencapture -x out/mac4.png
           ls -la ~/Library/Application\ Support/Keshev/recordings | tee -a out/app.txt; pgrep -l Keshev | tee -a out/app.txt
       - run: cd mac/build && ditto -c -k --keepParent Keshev.app ../../out/Keshev-Mac.zip
@@ -69,6 +72,10 @@ jobs:
           function Shot($n){ $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save("$pwd\out\$n.png") }
           Start-Process out\Keshev.exe; Start-Sleep 8; Shot win1
           [Windows.Forms.SendKeys]::SendWait('+{F10}'); Start-Sleep 4; Shot win2
+          Stop-Process -Name Keshev -Force; Start-Sleep 2; $d="$env:LOCALAPPDATA\Keshev"
+          (Get-Content "$d\settings.txt" -Encoding utf8) -replace 'RecordOnly=False','RecordOnly=True' | Set-Content "$d\settings.txt" -Encoding utf8
+          Copy-Item m\he.wav "$d\recordings\2026-12-26_19-00-00.wav"; New-Item "$d\recordings\2026-12-26_19-00-00.only" | Out-Null
+          Start-Process out\Keshev.exe; Start-Sleep 8; Shot win3
           Get-Process Keshev | Out-String | Tee-Object out\winapp.txt; Stop-Process -Name Keshev -Force
       - uses: actions/upload-artifact@v4
         if: always()
@@ -83,8 +90,8 @@ jobs:
         with: { path: r }
       - run: |
           (cd r/win && cp ../../windows/instructions.txt "הוראות.txt" && zip -q ../../Keshev-Windows.zip Keshev.exe "הוראות.txt"); mv r/mac/Keshev-Mac.zip .
-          gh release view v1.0 >/dev/null 2>&1 || gh release create v1.0 --target "$GITHUB_SHA" -t "קשב 1.0" -n "הורדה והוראות: https://avieotok.github.io/keshev/"
-          gh release upload v1.0 Keshev-Windows.zip Keshev-Mac.zip --clobber
+          gh release view v1.1 >/dev/null 2>&1 || gh release create v1.1 --target "$GITHUB_SHA" -t "קשב 1.1" -n "הורדה והוראות: https://avieotok.github.io/keshev/"
+          gh release upload v1.1 Keshev-Windows.zip Keshev-Mac.zip --clobber
   results:
     needs: [mac, windows]
     if: always()

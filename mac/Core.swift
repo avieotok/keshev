@@ -29,6 +29,8 @@ struct Settings: Codable, Equatable {
     var open = HotKey(code: 103, mods: 512, name: "Shift+F11")
     var language = "he", maxMinutes = 60, mailTo = "", gmail = ""
     var hasPass = false, attachAudio = true, autoMail = false, atLogin = true
+    var recordOnly: Bool?   // רשות, כדי שהגדרות מגרסה קודמת ימשיכו להיטען
+    var onlyRecord: Bool { get { recordOnly ?? false } set { recordOnly = newValue } }
     var gmailReady: Bool { gmail != "" && hasPass }
     static func load() -> Settings {
         guard let d = try? Data(contentsOf: Paths.settings), let s = try? JSONDecoder().decode(Settings.self, from: d) else { return Settings() }
@@ -71,8 +73,11 @@ struct Rec: Identifiable, Hashable {
     var hasText: Bool { exists(file("txt")) }
     var text: String { (try? String(contentsOf: file("txt"), encoding: .utf8)) ?? "" }
     func setText(_ v: String) throws { try v.write(to: file("txt"), atomically: true, encoding: .utf8) }
+    // סימון "הקלטה בלבד": לא מתמללים לבד, גם אחרי הפעלה מחדש
+    var only: Bool { exists(file("only")) }
+    func setOnly(_ v: Bool) { if v { try? Data().write(to: file("only")) } else { remove(file("only")) } }
     var length: Double { Double(max(0, sizeOf(wav) - 44)) / 32000 }
-    func delete() { for e in ["wav", "txt", "name"] { remove(file(e)) } }
+    func delete() { for e in ["wav", "txt", "name", "only"] { remove(file(e)) } }
     static func all() -> [Rec] {
         ((try? FileManager.default.contentsOfDirectory(atPath: Paths.recordings.path)) ?? []).filter { $0.hasSuffix(".wav") }.map { Rec(id: String($0.dropLast(4))) }.sorted { $0.id > $1.id }
     }
@@ -269,12 +274,12 @@ final class Model: NSObject, URLSessionDownloadDelegate {
 
 // ---------- מייל ----------
 enum Mailer {
-    static func subject(_ r: Rec) -> String { "תמלול שיחה" + (r.name == "" ? "" : " - " + r.name) + " " + r.day }
+    static func subject(_ r: Rec) -> String { (r.hasText ? "תמלול שיחה" : "הקלטת שיחה") + (r.name == "" ? "" : " - " + r.name) + " " + r.day }
     static func body(_ r: Rec, _ note: String = "") -> String {
-        "שיחה מתאריך \(r.day), אורך \(clock(r.length))\n" + (r.name == "" ? "" : "עם: \(r.name)\n") + note + "\n" + r.text
+        "שיחה מתאריך \(r.day), אורך \(clock(r.length))\n" + (r.name == "" ? "" : "עם: \(r.name)\n") + note + "\n" + (r.hasText ? r.text : "(הקלטה בלבד, ללא תמלול)")
     }
     static func audio(_ r: Rec, _ s: Settings) -> (URL?, String) {
-        guard s.attachAudio else { return (nil, "") }
+        guard s.attachAudio || !r.hasText else { return (nil, "") }
         let f = Paths.temp.appendingPathComponent(r.id + ".m4a"); remove(f)
         let x = try? Engine.exec("/usr/bin/afconvert", ["-f", "m4af", "-d", "aac", "-b", "32000", r.wav.path, f.path])
         if x?.0 == 0, exists(f), sizeOf(f) < 17 << 20 { return (f, "") }

@@ -38,7 +38,7 @@ namespace Keshev
         public int OpenMods = 4, OpenKey = 0x7A;    // Shift+F11
         public string Language = "he";              // he / auto
         public string GmailUser = "", GmailPassEnc = "", MailTo = "";
-        public bool AutoMail = false, AttachAudio = true, StartWithWindows = true;
+        public bool RecordOnly = false, AutoMail = false, AttachAudio = true, StartWithWindows = true;
         public int MaxMinutes = 60;
 
         public static Settings Load()
@@ -121,7 +121,14 @@ namespace Keshev
                 catch (IOException) { return TimeSpan.Zero; }
             }
         }
-        public void Delete() { File.Delete(Wav); File.Delete(Txt); File.Delete(NameFile); }
+        public void Delete() { File.Delete(Wav); File.Delete(Txt); File.Delete(NameFile); File.Delete(OnlyFile); }
+        // סימון "הקלטה בלבד": לא מתמללים לבד, גם אחרי הפעלה מחדש
+        string OnlyFile { get { return Path.Combine(Paths.Recordings, Id + ".only"); } }
+        public bool Only
+        {
+            get { return File.Exists(OnlyFile); }
+            set { if (value) File.WriteAllText(OnlyFile, ""); else File.Delete(OnlyFile); }
+        }
 
         public static List<Rec> All()
         {
@@ -553,17 +560,17 @@ namespace Keshev
         const long MaxAudio = 17L << 20;
         public static string Subject(Rec r)
         {
-            return "תמלול שיחה" + (r.Name == "" ? "" : " - " + r.Name) + " " + r.When.ToString("dd/MM/yyyy HH:mm");
+            return (r.HasText ? "תמלול שיחה" : "הקלטת שיחה") + (r.Name == "" ? "" : " - " + r.Name) + " " + r.When.ToString("dd/MM/yyyy HH:mm");
         }
         static string Body(Rec r, string note)
         {
             return "שיחה מתאריך " + r.When.ToString("dd/MM/yyyy HH:mm") + ", אורך " + Rec.Clock(r.Length) + "\r\n" +
-                   (r.Name == "" ? "" : "עם: " + r.Name + "\r\n") + note + "\r\n" + r.Text;
+                   (r.Name == "" ? "" : "עם: " + r.Name + "\r\n") + note + "\r\n" + (r.HasText ? r.Text : "(הקלטה בלבד, ללא תמלול)");
         }
         static string Audio(Rec r, Settings s, out string note)
         {
             note = "";
-            if (!s.AttachAudio) return null;
+            if (!s.AttachAudio && r.HasText) return null;
             var f = Path.Combine(Paths.Temp, r.Id + ".wav");
             Wav.Compress(r.Wav, f);
             if (new FileInfo(f).Length <= MaxAudio) return f;
