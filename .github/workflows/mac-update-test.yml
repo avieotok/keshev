@@ -1,0 +1,18 @@
+name: mac-update-test
+on: { workflow_dispatch: {}, push: { paths: ['.github/workflows/mac-update-test.yml'] } }
+permissions: { contents: read }
+jobs:
+  t:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - run: |
+          set -x; curl -sL -o k.zip https://github.com/avieotok/keshev/releases/latest/download/Keshev-Mac.zip; ditto -x -k k.zip x; ditto x/Keshev.app /Applications/Keshev.app
+          P=/Applications/Keshev.app/Contents/Info.plist; plutil -replace CFBundleShortVersionString -string 1.0 $P
+          codesign -f -s - -i il.avidan.keshev -r='designated => identifier "il.avidan.keshev"' /Applications/Keshev.app; codesign -d -r- /Applications/Keshev.app
+          open -g /Applications/Keshev.app --args --background; sleep 4; OLD=$(pgrep -x Keshev || true)
+          for i in $(seq 30); do sleep 4; V=$(plutil -extract CFBundleShortVersionString raw $P); [ "$V" != 1.0 ] && break; done; sleep 8
+          screencapture -x s.png; ls -la ~/Library/Application\ Support/Keshev ~/Library/Application\ Support/Keshev/temp; cat ~/Library/Application\ Support/Keshev/settings.json; echo
+          log show --last 4m --predicate 'process == "Keshev" OR (process == "tccd" AND eventMessage CONTAINS "keshev")' --style compact 2>/dev/null | grep -iE "error|denied|update|AppBundles|download|prompt" | tail -25
+          NEW=$(pgrep -x Keshev || true); echo "RESULT $V pid $OLD -> $NEW"
+          if [ "$V" = 1.0 ] || [ -z "$NEW" ] || [ "$OLD" = "$NEW" ]; then exit 1; fi; codesign --verify --deep --strict /Applications/Keshev.app; echo VERIFIED
