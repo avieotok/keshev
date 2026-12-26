@@ -21,12 +21,22 @@ final class Hub: ObservableObject {
     @Published var set = Settings.load()
     @Published var recs: [Rec] = []
     @Published var selected: String?
-    @Published var recording = false, elapsed = 0.0, level = 0
-    @Published var busyID: String?, busyPercent = 0
+    @Published var recording = false
+    @Published var elapsed = 0.0
+    @Published var level = 0
+    @Published var busyID: String?
+    @Published var busyPercent = 0
     @Published var waiting: [(Rec, String)] = []
     @Published var failed: [String: String] = [:]
-    @Published var downloading: Model?, setupText = "", setupPercent = 0
-    @Published var notice = "", info = "", textVersion = 0, sending = false, showSettings = false, playing = false
+    @Published var downloading: Model?
+    @Published var setupText = ""
+    @Published var setupPercent = 0
+    @Published var notice = ""
+    @Published var info = ""
+    @Published var textVersion = 0
+    @Published var sending = false
+    @Published var showSettings = false
+    @Published var playing = false
     let mic = Recorder()
     var icon: () -> Void = {}
     private var timer: Timer?, quietWarned = false, player: AVAudioPlayer?, playTimer: Timer?
@@ -175,7 +185,12 @@ struct Logo: View {
 }
 struct MainView: View {
     @ObservedObject var hub: Hub
-    @State private var text = "", name = "", shown: String?, askMail = false, mailTo = "", mailBad = false
+    @State private var text = ""
+    @State private var name = ""
+    @State private var shown: String?
+    @State private var askMail = false
+    @State private var mailTo = ""
+    @State private var mailBad = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -290,7 +305,9 @@ struct MainView: View {
 }
 
 struct KeyField: View {
-    @Binding var key: HotKey; @State private var mon: Any?; @State private var hint = ""
+    @Binding var key: HotKey
+    @State private var mon: Any?
+    @State private var hint = ""
     var body: some View {
         Button(mon != nil ? (hint != "" ? hint : "לחץ עכשיו על המקשים...") : key.name) {
             if mon != nil { end(); return }
@@ -310,7 +327,10 @@ struct KeyField: View {
     func end() { if let m = mon { NSEvent.removeMonitor(m) }; mon = nil }
 }
 struct SettingsView: View {
-    @ObservedObject var hub: Hub; @State private var s = Settings(), pass = "", err = ""
+    @ObservedObject var hub: Hub
+    @State private var s = Settings()
+    @State private var pass = ""
+    @State private var err = ""
     func title(_ t: String) -> some View { Text(t).font(.system(size: 15, weight: .bold)).foregroundColor(.teal2).padding(.top, 5) }
     func row<V: View>(_ t: String, @ViewBuilder _ v: () -> V) -> some View { HStack { Text(t); Spacer(); v() } }
     var body: some View {

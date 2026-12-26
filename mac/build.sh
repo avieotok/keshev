@@ -2,13 +2,15 @@
 # בונה את Keshev.app למק: גם למעבדי Apple וגם ל-Intel
 set -euo pipefail
 cd "$(dirname "$0")"; B=$PWD/build; rm -rf "$B"; mkdir -p "$B"; TAG=v1.9.2; MIN=12.0
+for A in arm64 x86_64; do
+  swiftc -O -target $A-apple-macos$MIN Core.swift App.swift -o "$B/Keshev-$A"
+done
 git clone -q --depth 1 -b $TAG https://github.com/ggml-org/whisper.cpp "$B/w"
 for A in arm64 x86_64; do
   X="-DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON"; [ $A = x86_64 ] && X="-DGGML_METAL=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON"
   cmake -S "$B/w" -B "$B/$A" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_SDL2=OFF \
     -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_SYSTEM_PROCESSOR=$A -DCMAKE_OSX_ARCHITECTURES=$A -DCMAKE_OSX_DEPLOYMENT_TARGET=$MIN $X >"$B/$A.log" 2>&1 || { tail -30 "$B/$A.log"; exit 1; }
   cmake --build "$B/$A" -j4 --target whisper-cli whisper-quantize >>"$B/$A.log" 2>&1 || { grep -E "error|Error" "$B/$A.log" | head -20; tail -10 "$B/$A.log"; exit 1; }
-  swiftc -O -target $A-apple-macos$MIN Core.swift App.swift -o "$B/Keshev-$A"
 done
 APP=$B/Keshev.app/Contents; mkdir -p "$APP/MacOS" "$APP/Resources/engine"
 lipo -create "$B/Keshev-arm64" "$B/Keshev-x86_64" -output "$APP/MacOS/Keshev"
