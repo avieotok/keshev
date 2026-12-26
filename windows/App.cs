@@ -17,7 +17,7 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("קשב")]
 [assembly: AssemblyCompany("אבידן קוטאי")]
 [assembly: AssemblyDescription("הקלטה, תמלול ושליחה במייל")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
 
 namespace Keshev
 {
@@ -515,7 +515,7 @@ namespace Keshev
             btnPlay = new Pill("השמע", Ui.Mint, 84, (s, e) => PlayOrStop());
             btnCopy = new Pill("העתק", Ui.Deep, 78, (s, e) => { var r = Sel; SaveEdits(); if (r != null && Ui.Copy(Mailer.FullText(r))) info.Text = "הטקסט הועתק."; });
             btnAgain = new Pill("תמלל שוב", Ui.Soft, 92, (s, e) => Again());
-            btnDelete = new Pill("מחק", Ui.Coral, 72, (s, e) => Remove());
+            btnDelete = new Pill("נקה", Ui.Coral, 72, (s, e) => ClearMenu());
             bar.Controls.AddRange(new Control[] { btnClaude, btnMail, btnPlay, btnCopy, btnAgain, btnDelete });
             info.Dock = DockStyle.Bottom; info.Height = Ui.S(28); info.ForeColor = Ui.Soft; info.TextAlign = ContentAlignment.MiddleLeft;
             text.Multiline = true; text.Dock = DockStyle.Fill; text.ScrollBars = ScrollBars.Vertical; text.Font = Ui.F(12.5f, false); text.BorderStyle = BorderStyle.FixedSingle; text.ForeColor = Ui.Ink; text.BackColor = Color.White;
@@ -665,7 +665,7 @@ namespace Keshev
         {
             var r = Sel; bool live = IsLive(r), has = r != null && r.HasText, busy = live || r != null && (hub.BusyId == r.Id || hub.Waiting(r.Id));
             btnPlay.Enabled = r != null && !hub.Mic.Active; btnPlay.Text = Player.Playing != null ? "עצור" : "השמע"; btnPlay.Invalidate();
-            btnClaude.Enabled = btnCopy.Enabled = has; btnMail.Enabled = r != null && !sending && !live; btnAgain.Text = has ? "תמלל שוב" : "תמלל"; btnAgain.Invalidate(); btnAgain.Enabled = r != null && !busy; btnDelete.Enabled = r != null && !live && hub.BusyId != r.Id;
+            btnClaude.Enabled = btnCopy.Enabled = has; btnMail.Enabled = r != null && !sending && !live; btnAgain.Text = has ? "תמלל שוב" : "תמלל"; btnAgain.Invalidate(); btnAgain.Enabled = r != null && !busy; btnDelete.Enabled = r != null;
             text.ReadOnly = !has || busy;
             string err;
             if (r != null && !has && info.Text == "") info.Text = "";
@@ -693,6 +693,24 @@ namespace Keshev
             m.Items.Add("בעברית", null, (s, e) => go("he"));
             m.Items.Add("בשפה אחרת (זיהוי אוטומטי)", null, (s, e) => go("auto"));
             m.Show(btnAgain, new Point(0, btnAgain.Height));
+        }
+        void ClearMenu()
+        {
+            var r = Sel; if (r == null) return;
+            var others = Rec.All(); others.RemoveAll(IsLive);
+            if (hub.Mic.Active && hub.Mic.Current != null) others.RemoveAll(x => x.Id == hub.Mic.Current.Id);
+            var m = new ContextMenuStrip { RightToLeft = RightToLeft.Yes, Font = Ui.F(11, false) };
+            var one = m.Items.Add("נקה רק את השיחה הזאת", null, (s, e) => Remove()); one.Enabled = !IsLive(r) && hub.BusyId != r.Id;
+            var all = m.Items.Add("נקה את כל השיחות (" + others.Count + ")", null, (s, e) => RemoveAll(others)); all.Enabled = others.Count > 0;
+            m.Show(btnDelete, new Point(0, btnDelete.Height));
+        }
+        void RemoveAll(List<Rec> l)
+        {
+            if (MessageBox.Show(this, "למחוק את כל " + l.Count + " השיחות?\nכל ההקלטות והתמלולים במחשב הזה יימחקו לתמיד, ולא יהיה אפשר לשחזר אותם.", "קשב", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2, Ui.Rtl) != DialogResult.Yes) return;
+            Player.Stop(); dirtyName = dirtyText = false; saver.Stop(); shown = null; int bad = 0;
+            foreach (var r in l) { hub.Forget(r.Id); hub.Failed.Remove(r.Id); try { r.Delete(); } catch (IOException) { bad++; } catch (UnauthorizedAccessException) { bad++; } }
+            RefreshAll();
+            if (bad > 0) Ui.Error(this, bad + " שיחות לא נמחקו כי הקובץ בשימוש. נסה שוב בעוד רגע.");
         }
         void Remove()
         {

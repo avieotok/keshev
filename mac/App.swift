@@ -206,6 +206,24 @@ final class Hub: ObservableObject {
             info = r.hasText ? "נפתח מייל חדש. לחץ בתוכו ⌘V כדי להדביק את התמלול." : "נפתח מייל חדש. גרור אליו את קובץ ההקלטה המסומן."
         }
     }
+    func clear(_ r: Rec, _ busy: Bool) {
+        let others = recs.filter { $0 != live }
+        let a = NSAlert(); a.messageText = "מה לנקות?"
+        a.informativeText = busy ? "השיחה הזאת עדיין מתומללת, ולכן אי אפשר למחוק רק אותה כרגע." : ""
+        if !busy { a.addButton(withTitle: "רק את \(r.title)") }
+        if !others.isEmpty { a.addButton(withTitle: "את כל השיחות (\(others.count))") }
+        a.addButton(withTitle: "ביטול")
+        let x = a.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue, all = busy ? 0 : 1
+        if !busy && x == 0 { delete(r) }
+        else if x == all && !others.isEmpty {
+            // ביטול הוא ברירת המחדל, כדי שלא יימחק הכל בלחיצת Enter
+            let c = NSAlert(); c.alertStyle = .critical; c.messageText = "למחוק את כל \(others.count) השיחות?"
+            c.informativeText = "כל ההקלטות והתמלולים במחשב הזה יימחקו לתמיד, ולא יהיה אפשר לשחזר אותם."
+            c.addButton(withTitle: "ביטול"); c.addButton(withTitle: "מחק הכל")
+            guard c.runModal() == .alertSecondButtonReturn else { return }
+            stopPlay(); waiting = []; failed = [:]; others.forEach { $0.delete() }; selected = nil; refresh()
+        }
+    }
     func delete(_ r: Rec) {
         guard busyID != r.id, ask("למחוק את \(r.title)?", "ההקלטה והתמלול יימחקו לתמיד.", yes: "מחק") else { return }
         stopPlay(); waiting.removeAll { $0.0 == r }; failed[r.id] = nil; r.delete(); selected = nil; refresh()
@@ -319,7 +337,7 @@ struct MainView: View {
                 Pill(t: hub.playing ? "עצור" : "השמע", c: .mint) { hub.play(r) }.disabled(hub.recording)
                 Pill(t: "העתק", c: .deep) { save(); copyText(Mailer.body(r)); hub.info = "הטקסט הועתק." }.disabled(!has)
                 Pill(t: has ? "תמלל שוב" : "תמלל", c: .soft) { again(r) }.disabled(busy)
-                Pill(t: "מחק", c: .coral) { hub.delete(r) }.disabled(busy)
+                Pill(t: "נקה", c: .coral) { hub.clear(r, busy) }
             }
             if live {
                 ScrollViewReader { sc in
