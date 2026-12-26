@@ -1,0 +1,158 @@
+<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>קשב - השיחות שלי</title>
+<link rel="manifest" href="manifest.json"><link rel="icon" id="ico" href="icon-192.png"><meta name="theme-color" content="#00798c">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--teal:#00798c;--deep:#004e64;--coral:#e84855;--sun:#ffc83c;--ink:#162d38;--pale:#e8f6f8;--mint:#1e8a5c;--violet:#7048be;--soft:#4f6873}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+html,body{height:100%}body{margin:0;font:16px/1.5 Rubik,Arial,sans-serif;color:var(--ink);background:#fff;display:flex;flex-direction:column;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}button{border:0;border-radius:10px;padding:8px 15px;font-weight:600;color:#fff;background:var(--deep);cursor:pointer;white-space:nowrap}
+button:hover{filter:brightness(1.12)}button:disabled{background:#b2c4ca!important;cursor:default;filter:none}:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
+header{display:flex;align-items:center;gap:14px;padding:12px 18px;color:#fff;background:linear-gradient(270deg,var(--deep),var(--teal))}
+header img{width:56px}h1{font-size:28px;line-height:1.1;margin:0;font-weight:800}#sub{font-size:15px;color:#d7f0f4}.live #sub{color:var(--sun);font-weight:600}
+#meter{display:none;gap:3px;align-items:flex-end;height:44px}.live #meter{display:flex}#meter i{width:6px;background:#ffffff40}#meter i.on{background:var(--sun)}
+#rec{margin-inline-start:auto;font-size:19px;font-weight:800;padding:13px 30px;background:var(--coral);border-radius:13px}.live #rec{background:var(--mint)}
+.bar{display:flex;gap:14px;align-items:center;justify-content:space-between;padding:10px 18px;font-weight:600}#warn{background:#ffe1de}#hello{background:#fff3cd;font-weight:400}#hello p{margin:0}
+main{flex:1;display:grid;grid-template-columns:300px 1fr;min-height:0}
+aside{background:var(--pale);padding:9px;display:flex;flex-direction:column;gap:8px;min-height:0}#list{flex:1;overflow:auto;display:flex;flex-direction:column;gap:7px;padding:2px}
+#list button{display:block;width:100%;flex:none;text-align:start;background:#fff;color:var(--ink);padding:9px 12px}#list b{display:block;overflow:hidden;text-overflow:ellipsis}#list small{display:flex;justify-content:space-between;font-weight:400;font-size:13px;color:var(--soft)}
+#list .on{background:var(--teal);color:#fff}#list .on small{color:#d7f0f4}#list .on em{color:var(--sun)}#list em{font-style:normal;color:var(--violet)}
+label.ck{display:flex;gap:8px;align-items:center;font-weight:600;cursor:pointer}.ck input{width:18px;height:18px;accent-color:var(--teal)}aside .row{display:flex;gap:8px}aside select{flex:1;border:1px solid #9fb9c1;border-radius:8px;padding:6px;background:#fff}
+#pane{padding:14px;display:flex;flex-direction:column;gap:9px;min-height:0}#nm{display:flex;gap:10px;align-items:center;font-weight:600}#nm input{flex:1;font-weight:400;border:1px solid #9fb9c1;border-radius:8px;padding:7px 11px}
+.acts{display:flex;flex-wrap:wrap;gap:7px}audio{width:100%;height:40px}
+#text{flex:1;resize:none;border:1px solid #9fb9c1;border-radius:8px;padding:11px;font-size:18px;line-height:1.6;background:#fff}.now #text{border:2px solid var(--violet)}#info{min-height:24px;font-size:15px;color:var(--soft)}
+#empty{display:grid;place-content:center;text-align:center;font-size:19px;color:var(--soft)}kbd{font:600 15px Rubik,Arial;background:var(--sun);color:var(--deep);border-radius:6px;padding:2px 8px;direction:ltr;display:inline-block}
+dialog{border:0;border-radius:16px;padding:22px;max-width:440px;color:var(--ink);box-shadow:0 20px 60px #0006}dialog::backdrop{background:#00303eaa}dialog h2{margin:0 0 8px;font-size:21px}dialog p{margin:0 0 16px}dialog .acts{gap:10px}dialog input{width:100%;border:1px solid #9fb9c1;border-radius:8px;padding:9px;margin-bottom:14px;direction:ltr}
+footer{font-size:13px;text-align:center;color:var(--soft)}
+@media(max-width:760px){body{overflow:auto;height:auto}header{flex-wrap:wrap}#rec{width:100%}main{display:flex;flex-direction:column}aside{order:2}#text{min-height:240px}#list{max-height:260px}}
+</style></head><body>
+<header id="head"><img src="icon-192.png" alt=""><div><h1>קשב</h1><div id="sub"></div></div><div id="meter" aria-hidden="true"></div><button id="rec">התחל הקלטה</button></header>
+<div class="bar" id="hello" hidden><p><b>לפני שמתחילים:</b> בגרסה הזאת התמלול נעשה דרך Google, כלומר קול השיחה נשלח ל-Google בזמן ההקלטה. לשיחה רגישה סמן "הקלטה בלבד, בלי תמלול", ואז הכול נשאר במחשב.</p><button id="okHello">הבנתי</button></div>
+<div class="bar" id="warn" role="alert" hidden><span id="warnT"></span><button id="okWarn" style="background:var(--coral)">סגור</button></div>
+<main><aside><div id="list"></div>
+<label class="ck"><input type="checkbox" id="only"> הקלטה בלבד, בלי תמלול</label>
+<div class="row"><select id="lang" aria-label="שפת השיחה"><option value="he-IL">עברית</option><option value="ru-RU">רוסית</option><option value="ar-IL">ערבית</option><option value="en-US">אנגלית</option><option value="am-ET">אמהרית</option><option value="fr-FR">צרפתית</option></select><button id="inst" hidden>התקן במחשב</button></div>
+<footer>פותח ע"י אבידן קוטאי</footer></aside>
+<div id="empty"><p>עדיין אין שיחות.</p><p>לחץ <kbd>Shift+F10</kbd> או על "התחל הקלטה",<br>ולחץ שוב כדי לעצור.</p></div>
+<section id="pane" hidden><label id="nm">עם מי דיברתי: <input id="name"></label>
+<div class="acts"><button id="bClaude" style="background:var(--violet)">נתח עם Claude</button><button id="bMail" style="background:var(--teal)">שלח במייל</button><button id="bCopy">העתק</button><button id="bSave" style="background:var(--mint)">שמור קובץ קול</button><button id="bDel" style="background:var(--coral)">נקה</button></div>
+<audio id="play" controls></audio><textarea id="text" aria-label="התמלול"></textarea><div id="info" role="status"></div></section></main>
+<dialog id="dlg"><h2 id="dT"></h2><p id="dP"></p><input id="dI" type="email" placeholder="name@example.com"><div class="acts" id="dB"></div></dialog>
+<script>{
+const $=i=>document.getElementById(i),pad=n=>String(n).padStart(2,'0'),MAX=60*60;
+const clock=s=>{s=Math.floor(s);return s>=3600?Math.floor(s/3600)+':'+pad(Math.floor(s/60)%60)+':'+pad(s%60):pad(Math.floor(s/60))+':'+pad(s%60)};
+const day=t=>{const d=new Date(t);return pad(d.getDate())+'/'+pad(d.getMonth()+1)+'/'+d.getFullYear()+' '+pad(d.getHours())+':'+pad(d.getMinutes())};
+const title=r=>r.name||'שיחה '+day(r.at).replace(/\/\d{4}/,'');
+const get=(k,d)=>{try{return localStorage.getItem('keshev.'+k)??d}catch{return d}},put=(k,v)=>{try{localStorage.setItem('keshev.'+k,v)}catch{}};
+// ---- אחסון במחשב: פרטי שיחה, וקטעי קול שנשמרים תוך כדי הקלטה ----
+let db;const open=()=>new Promise((ok,no)=>{const q=indexedDB.open('keshev',1);q.onupgradeneeded=()=>{q.result.createObjectStore('recs',{keyPath:'at'});q.result.createObjectStore('audio',{keyPath:['at','n']})};q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});
+const tx=(s,m,f)=>new Promise((ok,no)=>{const t=db.transaction(s,m),r=f(t);t.oncomplete=()=>ok(r?.result);t.onerror=t.onabort=()=>no(t.error)});
+const saveRec=r=>tx('recs','readwrite',t=>{t.objectStore('recs').put(r)}).catch(e=>warn('לא ניתן לשמור במחשב: '+e?.message));
+const range=at=>IDBKeyRange.bound([at,0],[at,1e9]);
+const audioOf=async r=>{const p=await tx('audio','readonly',t=>t.objectStore('audio').getAll(range(r.at)));return p.length?new Blob(p.map(x=>x.b),{type:p[0].b.type}):null};
+const drop=l=>tx(['recs','audio'],'readwrite',t=>{for(const r of l){t.objectStore('recs').delete(r.at);t.objectStore('audio').delete(range(r.at))}});
+
+let recs=[],sel=null,cur=null,url='';
+const warn=t=>{$('warnT').textContent=t;$('warn').hidden=!t};
+const ask=(t,p,btns,input)=>new Promise(ok=>{$('dT').textContent=t;$('dP').textContent=p||'';$('dP').hidden=!p;$('dI').hidden=input===undefined;$('dI').value=input||'';let v=null;
+ $('dB').replaceChildren(...btns.map(([l,val,c])=>{const b=document.createElement('button');b.textContent=l;b.style.background=c;b.onclick=()=>{if(val&&input!==undefined&&!$('dI').checkValidity()){$('dT').textContent='הכתובת לא תקינה, נסה שוב';return}v=val;$('dlg').close()};return b}));
+ $('dlg').onclose=()=>ok(v);$('dlg').showModal()});
+const SOFT='var(--soft)',CORAL='var(--coral)';
+
+function drawList(){
+ $('list').replaceChildren(...recs.map(r=>{const b=document.createElement('button'),n=document.createElement('b'),s=document.createElement('small'),d=document.createElement('span'),e=document.createElement('em');
+  n.textContent=title(r);d.textContent=day(r.at)+'  '+clock(r.len);e.textContent=r===cur?.r?(cur.sr?'מקליט ומתמלל':'מקליט'):r.text?'תומלל':'הקלטה בלבד';s.append(d,e);b.append(n,s);b.className=r===sel?'on':'';b.onclick=()=>show(r);return b}));
+ $('empty').hidden=!!recs.length;$('pane').hidden=!recs.length}
+async function show(r){sel=r;drawList();$('info').textContent='';if(url)URL.revokeObjectURL(url);url='';$('play').removeAttribute('src');$('play').load();if(!r)return;
+ $('name').value=r.name;$('text').value=r.text;state();
+ if(r!==cur?.r){const b=await audioOf(r);if(b&&sel===r){url=URL.createObjectURL(b);$('play').src=url}}}
+function state(){const live=!!cur&&sel===cur.r,has=!!sel?.text;$('pane').classList.toggle('now',live);$('text').readOnly=live;$('play').hidden=live;
+ $('text').placeholder=live?(cur.sr?'מקשיב... הטקסט יופיע כאן תוך כדי הדיבור.':'מקליט בלי תמלול.'):'אין תמלול לשיחה הזאת. אפשר לכתוב כאן הערות.';
+ $('bClaude').disabled=$('bCopy').disabled=live||!has;$('bMail').disabled=$('bSave').disabled=live}
+function head(){const on=!!cur;$('head').classList.toggle('live',on);$('rec').textContent=on?'עצור הקלטה':'התחל הקלטה';
+ $('sub').textContent=on?(cur.sr?'מקליט ומתמלל  ':'מקליט  ')+clock(cur.r.len):'מוכן. להתחלה ולעצירה: Shift+F10 כשהחלון הזה פתוח לפניך';
+ document.title=on?'🔴 '+clock(cur.r.len)+' קשב':'קשב - השיחות שלי';$('only').disabled=$('lang').disabled=on}
+
+// ---- הקלטה ----
+let busy=false;
+async function toggle(){if(busy)return;busy=true;try{cur?await stop():await start()}finally{busy=false}}
+async function start(){
+ warn('');$('play').pause();let st;
+ try{st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:true,autoGainControl:true}})}
+ catch(e){warn(e.name==='NotFoundError'?'לא נמצא מיקרופון. חבר מיקרופון ונסה שוב.':e.name==='NotAllowedError'?'אין הרשאה למיקרופון. לחץ על הסמל שליד הכתובת למעלה, והרשה מיקרופון.':'לא ניתן לפתוח את המיקרופון: '+e.message);return}
+ const type=['audio/webm;codecs=opus','audio/mp4'].find(t=>MediaRecorder.isTypeSupported(t)),mr=new MediaRecorder(st,{mimeType:type,audioBitsPerSecond:32000});
+ const r={at:Date.now(),name:'',text:'',len:0},c=cur={r,mr,st,n:0,peak:0,saves:Promise.resolve(),t0:performance.now()};
+ mr.ondataavailable=e=>{if(!e.data.size)return;const n=c.n++;c.saves=c.saves.then(()=>tx(['audio'],'readwrite',t=>{t.objectStore('audio').put({at:r.at,n,b:e.data})})).catch(e=>warn('אין מקום לשמור את ההקלטה: '+(e?.message||'')))};
+ st.getAudioTracks()[0].onended=()=>{if(cur===c){warn('המיקרופון התנתק. מה שהוקלט עד עכשיו נשמר.');toggle()}};
+ mr.start(2000);recs.unshift(r);saveRec(r);
+ try{const ac=c.ac=new AudioContext(),an=ac.createAnalyser();an.fftSize=1024;ac.createMediaStreamSource(st).connect(an);c.an=an;c.buf=new Uint8Array(an.fftSize)}catch{}
+ try{c.lock=await navigator.wakeLock?.request('screen')}catch{}
+ if(!$('only').checked)listen(c);
+ c.timer=setInterval(()=>tick(c),200);show(r);head()}
+function tick(c){c.r.len=(performance.now()-c.t0)/1000;
+ if(c.an){c.an.getByteTimeDomainData(c.buf);let p=0;for(const v of c.buf)p=Math.max(p,Math.abs(v-128));c.peak=Math.max(c.peak,p);const lit=Math.sqrt(p/128)*19;[...$('meter').children].forEach((b,i)=>b.classList.toggle('on',i<lit))}
+ if(c.r.len>5&&c.an&&c.ac.state==='running'&&c.peak<2&&!c.quiet){c.quiet=1;warn('ההקלטה פועלת אבל לא נשמע כלום. בדוק שהמיקרופון מחובר ולא מושתק.')}
+ const s=Math.floor(c.r.len);if(s!==c.sec){c.sec=s;head();drawList();if(s%5===0)saveRec(c.r)}
+ if(c.r.len>=MAX)toggle()}
+async function stop(){const c=cur;clearInterval(c.timer);c.done=true;
+ if(c.sr){await new Promise(ok=>{c.srEnd=ok;try{c.sr.stop()}catch{ok()}setTimeout(ok,2500)});flush(c)}
+ await new Promise(ok=>{if(c.mr.state==='inactive')return ok();c.mr.onstop=ok;c.mr.stop()});c.st.getTracks().forEach(t=>t.stop());c.ac?.close();c.lock?.release?.();await c.saves;
+ c.r.len=(performance.now()-c.t0)/1000;cur=null;
+ if(c.r.len<1){await drop([c.r]);recs=recs.filter(x=>x!==c.r);sel=null}else await saveRec(c.r);
+ head();await show(sel||recs[0]||null);if(!recs.length)drawList()}
+
+// ---- תמלול חי (שירות הדיבור של Chrome) ----
+function listen(c){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR){warn('הדפדפן הזה לא תומך בתמלול. ההקלטה פועלת. פתח את קשב ב-Google Chrome.');return}
+ const s=c.sr=new SR();s.lang=$('lang').value;s.continuous=true;s.interimResults=true;c.interim='';let at=null,t0=0,bad=0;
+ s.onstart=()=>{t0=Date.now()};
+ s.onresult=e=>{bad=0;let tmp='';for(let i=e.resultIndex;i<e.results.length;i++){const x=e.results[i],t=x[0].transcript.trim();if(at===null)at=c.r.len;
+   if(x.isFinal){if(t)add(c,at,t);at=null}else tmp+=(tmp?' ':'')+t}c.interim=tmp;c.iat=at??c.r.len;paint(c)};
+ s.onerror=e=>{if(e.error==='no-speech'||e.error==='aborted')return;
+   if(e.error==='not-allowed'||e.error==='service-not-allowed'||e.error==='language-not-supported'){c.off=1;warn('התמלול לא זמין בדפדפן הזה או בשפה הזאת. ההקלטה ממשיכה כרגיל.')}
+   else if(e.error==='network'&&++bad===3)warn('אין חיבור לשירות התמלול. ההקלטה ממשיכה כרגיל.')};
+ // Chrome עוצר מדי פעם את התמלול: מפעילים שוב כל עוד מקליטים
+ s.onend=()=>{flush(c);at=null;if(c.done||c.off){c.srEnd?.();if(c.off)c.sr=null;return}setTimeout(()=>{if(!c.done)try{s.start()}catch{}},Date.now()-t0<1000?1500:100)};
+ try{s.start()}catch{}}
+const add=(c,at,t)=>{c.r.text+=(c.r.text?'\n':'')+'['+clock(at)+'] '+t;saveRec(c.r)};
+const flush=c=>{if(c.interim){add(c,c.iat,c.interim);c.interim=''}paint(c)};
+const paint=c=>{if(sel!==c.r)return;const T=$('text');T.value=c.r.text+(c.interim?(c.r.text?'\n':'')+'['+clock(c.iat)+'] '+c.interim+'...':'');T.scrollTop=T.scrollHeight};
+
+// ---- פעולות ----
+const body=r=>'שיחה מתאריך '+day(r.at)+', אורך '+clock(r.len)+'\n'+(r.name?'עם: '+r.name+'\n':'')+'\n'+(r.text||'(הקלטה בלבד, ללא תמלול)');
+const copy=async t=>{try{await navigator.clipboard.writeText(t);return true}catch{$('info').textContent='ההעתקה נחסמה. סמן את הטקסט והעתק עם Ctrl+C.';return false}};
+$('bCopy').onclick=async()=>{if(await copy(body(sel)))$('info').textContent='הטקסט הועתק.'};
+$('bClaude').onclick=async()=>{const p=`לפניך תמלול אוטומטי של שיחה שהייתה לי במשרד. לא הבנתי את כל מה שנאמר, וייתכן שיש טעויות תמלול.
+ענה בעברית פשוטה וקצרה:
+1. על מה הייתה השיחה, בשתי שורות
+2. מה האדם ביקש ממני או רצה
+3. מה סוכם, כולל תאריכים, כמויות, שמות ומספרים
+4. מה אני צריך לעשות עכשיו
+5. מה לא ברור בתמלול ומה כדאי לברר איתו. אל תנחש: ציין מה לא בטוח.
+אם יש חלקים בשפה אחרת, תרגם אותם לעברית.
+
+--- תחילת התמלול ---
+${body(sel)}
+--- סוף התמלול ---`;if(await copy(p)){window.open('https://claude.ai/new','_blank','noopener');$('info').textContent='נפתח Claude. לחץ שם Ctrl+V ואז Enter.'}};
+async function saveAudio(r){const b=await audioOf(r);if(!b){$('info').textContent='אין קובץ קול לשיחה הזאת.';return false}
+ const a=document.createElement('a'),u=URL.createObjectURL(b);a.href=u;a.download=(title(r)+' '+day(r.at)).replace(/[\\/:*?"<>|]/g,'-')+(b.type.includes('mp4')?'.m4a':'.webm');a.click();setTimeout(()=>URL.revokeObjectURL(u),6e4);return true}
+$('bSave').onclick=async()=>{if(await saveAudio(sel))$('info').textContent='קובץ הקול נשמר בתיקיית ההורדות.'};
+$('bMail').onclick=async()=>{const r=sel;if(!await ask('לאיזו כתובת לשלוח?','',[['פתח מייל',1,'var(--teal)'],['ביטול',0,SOFT]],get('mail','')))return;const to=$('dI').value.trim();put('mail',to);
+ if(!await copy(body(r)))return;if(!r.text)await saveAudio(r);
+ window.open('https://mail.google.com/mail/?view=cm&fs=1&to='+encodeURIComponent(to)+'&su='+encodeURIComponent((r.text?'תמלול שיחה ':'הקלטת שיחה ')+day(r.at)),'_blank','noopener');
+ $('info').textContent=r.text?'נפתח מייל ב-Gmail. לחץ בתוך ההודעה Ctrl+V ואז שלח.':'נפתח מייל ב-Gmail. קובץ הקול ירד: גרור אותו להודעה ואז שלח.'};
+$('bDel').onclick=async()=>{const live=cur?.r,rest=recs.filter(r=>r!==live),b=[];if(sel!==live)b.push(['רק את השיחה הזאת',1,CORAL]);if(rest.length)b.push([`את כל השיחות (${rest.length})`,2,CORAL]);b.push(['ביטול',0,SOFT]);
+ const w=await ask('מה לנקות?','',b);if(!w)return;const l=w===1?[sel]:rest;
+ if(!await ask(w===1?'למחוק את '+title(sel)+'?':`למחוק את כל ${l.length} השיחות?`,'ההקלטות והתמלולים יימחקו לתמיד, ולא יהיה אפשר לשחזר אותם.',[['ביטול',0,SOFT],['מחק',1,CORAL]]))return;
+ await drop(l);recs=recs.filter(r=>!l.includes(r));await show(recs[0]||null);drawList()};
+let tm;const edit=()=>{const r=sel;if(!r)return;r.name=$('name').value.trim();if(r!==cur?.r)r.text=$('text').value;clearTimeout(tm);tm=setTimeout(()=>saveRec(r),400);drawList();state()};
+$('name').oninput=$('text').oninput=edit;
+
+$('rec').onclick=toggle;$('okWarn').onclick=()=>warn('');$('okHello').onclick=()=>{put('hello','1');$('hello').hidden=true};
+addEventListener('keydown',e=>{if(e.key==='F10'&&e.shiftKey||e.code==='KeyR'&&e.ctrlKey&&e.altKey){e.preventDefault();if(!e.repeat&&!$('dlg').open)toggle()}});
+addEventListener('contextmenu',e=>{if(e.button!==2)e.preventDefault()}); // Shift+F10 פותח תפריט ב-Windows
+addEventListener('beforeunload',e=>{if(cur)e.preventDefault()});
+$('only').checked=get('only','')==='1';$('only').onchange=()=>put('only',$('only').checked?'1':'');$('lang').value=get('lang','he-IL');$('lang').onchange=()=>put('lang',$('lang').value);$('hello').hidden=get('hello','')==='1';
+let ip;addEventListener('beforeinstallprompt',e=>{e.preventDefault();ip=e;$('inst').hidden=false});$('inst').onclick=()=>{ip?.prompt();$('inst').hidden=true};
+$('meter').innerHTML=Array.from({length:12},(_,i)=>`<i style="height:${8+i*3}px"></i>`).join('');
+(async()=>{head();try{db=await open();recs=(await tx('recs','readonly',t=>t.objectStore('recs').getAll())).sort((a,b)=>b.at-a.at);navigator.storage?.persist?.()}catch(e){warn('הדפדפן לא מאפשר לשמור הקלטות. ודא שזה לא חלון פרטי.');$('rec').disabled=true}
+ await show(recs[0]||null);if(!recs.length)drawList();if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})})();
+}</script></body></html>
